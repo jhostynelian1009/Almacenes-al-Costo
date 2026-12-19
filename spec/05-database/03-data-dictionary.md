@@ -1,9 +1,9 @@
 # Documento: Diccionario de Datos
 
-> **Alineación:** Cliente puede existir sin User; cuenta de cliente es opcional. Comprobante es el archivo privado de pago manual y Pago en revisión el estado posterior a su carga. Gateway/webhook es vocabulario futuro.
+> **Alineación vigente:** No existe tabla `customers` en las migraciones actuales; la cuenta de cliente es opcional mediante `orders.user_id` nullable. Las tablas `payments`, `payment_transactions`, `payment_receipts` y `webhook_logs` ya existen en `database/migrations/2026_07_23_000001_create_payments_table.php`. **Datafast POS físico** queda fuera del alcance web.
 
 ## 1. Objetivos del Documento
-Describir detalladamente el propósito, tipo y restricciones de cada columna de las tablas de la base de datos para proveer una referencia inequívoca a los desarrolladores.
+Describir detalladamente el propósito, tipo y restricciones de cada columna de las tablas clave de la base de datos para proveer una referencia inequívoca basada en las migraciones reales.
 
 ## 2. Diccionario de Datos de Tablas Clave
 
@@ -27,47 +27,82 @@ Describir detalladamente el propósito, tipo y restricciones de cada columna de 
 ### Tabla: `orders`
 | Campo | Tipo | Nulo | Llave | Predeterminado | Descripción |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `id` | INT UNSIGNED | NO | PK | | Identificador único autoincremental de la orden |
-| `user_id` | INT UNSIGNED | SI | FK | NULL | ID del usuario si decidió crear su cuenta, null si es invitado |
-| `order_number` | VARCHAR(50) | NO | UNI | | Código legible e inequívoco del pedido para rastreo |
+| `id` | BIGINT UNSIGNED | NO | PK | | Identificador único autoincremental de la orden |
+| `user_id` | BIGINT UNSIGNED | SI | FK | NULL | ID del usuario si existe cuenta, `NULL` si es invitado |
+| `reference` | VARCHAR(26) | NO | UNI | | Identificador público único del pedido (ULID) |
+| `checkout_idempotency_key` | VARCHAR(100) | NO | UNI | | Clave de idempotencia del checkout |
 | `customer_name` | VARCHAR(255) | NO | | | Nombre completo ingresado en el checkout |
-| `customer_document`| VARCHAR(20) | NO | | | Cédula o RUC del cliente para facturación |
-| `customer_phone` | VARCHAR(20) | NO | | | Teléfono de contacto (utilizado para envíos) |
 | `customer_email` | VARCHAR(255) | NO | | | Correo electrónico para confirmaciones |
-| `status` | ENUM | NO | | 'pending' | Estado del pedido: 'pending' (pendiente de pago), 'validating' (comprobante subido, validación manual), 'pagado' (confirmado por pasarela), 'approved' (aprobado manualmente), 'canceled' (rechazado/cancelado) |
+| `customer_phone` | VARCHAR(20) | NO | | | Teléfono de contacto |
+| `customer_identification` | VARCHAR(30) | SI | | NULL | Cédula o RUC del cliente para facturación |
+| `delivery_method` | VARCHAR(30) | NO | | | Modalidad de entrega (`store_pickup`, `home_delivery`) |
+| `province` | VARCHAR(255) | SI | | NULL | Provincia de entrega |
+| `city` | VARCHAR(255) | SI | | NULL | Ciudad de entrega |
+| `address` | VARCHAR(255) | SI | | NULL | Dirección de entrega |
+| `billing_province` | VARCHAR(255) | SI | | NULL | Provincia de facturación |
+| `billing_city` | VARCHAR(255) | SI | | NULL | Ciudad de facturación |
+| `billing_address` | VARCHAR(255) | SI | | NULL | Dirección de facturación |
+| `delivery_reference` | VARCHAR(255) | SI | | NULL | Referencia adicional de entrega |
+| `notes` | TEXT | SI | | NULL | Observaciones o notas del pedido |
+| `subtotal` | DECIMAL(10,2) | NO | | | Subtotal del pedido |
+| `shipping_cost` | DECIMAL(10,2) | NO | | 0.00 | Costo de envío |
+| `tax_base_zero` | DECIMAL(10,2) | SI | | NULL | Base imponible tarifa 0% (snapshot fiscal) |
+| `tax_base_taxable` | DECIMAL(10,2) | SI | | NULL | Base imponible gravada (snapshot fiscal) |
+| `tax_amount` | DECIMAL(10,2) | SI | | NULL | Monto de IVA (snapshot fiscal) |
+| `total` | DECIMAL(10,2) | NO | | | Importe total del pedido |
+| `status` | ENUM | NO | | `'pending_payment'` | `'pending_payment'`, `'paid'`, `'validating'`, `'approved'`, `'preparing'`, `'shipped'`, `'delivered'`, `'canceled'` |
+| `created_at` | TIMESTAMP | SI | | NULL | Fecha de creación del pedido |
+| `updated_at` | TIMESTAMP | SI | | NULL | Fecha de última actualización del pedido |
 
 ### Tabla: `payments` (Registro General de Intentos de Cobro)
 | Campo | Tipo | Nulo | Llave | Predeterminado | Descripción |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `id` | INT UNSIGNED | NO | PK | | Identificador único autoincremental de la transacción de pago |
-| `order_id` | INT UNSIGNED | NO | FK | | Asociación directa al pedido correspondiente |
-| `gateway` | VARCHAR(50) | NO | | | Proveedor seleccionado: 'stripe', 'payphone', 'datafast', 'kushki', 'manual' |
-| `payment_method` | VARCHAR(30) | NO | | | Método físico: 'card' (tarjeta), 'transfer' (transferencia), 'deuna' |
-| `amount` | DECIMAL(10,2) | NO | | | Importe total cargado al cliente |
-| `status` | ENUM | NO | | 'pending' | Estado del cobro: 'pending' (iniciado), 'completed' (pagado), 'failed', 'refunded' |
-| `transaction_id` | VARCHAR(150) | SI | UNI | NULL | ID de confirmación externo devuelto por la pasarela de pagos |
-| `created_at` | TIMESTAMP | SI | | | Fecha de creación del intento de pago |
-| `updated_at` | TIMESTAMP | SI | | | Fecha de actualización del estado de pago |
+| `id` | BIGINT UNSIGNED | NO | PK | | Identificador único autoincremental del intento de pago |
+| `order_id` | BIGINT UNSIGNED | NO | FK | | Asociación directa al pedido (`ON DELETE RESTRICT`) |
+| `gateway` | VARCHAR(50) | NO | | | Adaptador en código: `'manual'` (transferencia y Deuna QR manual), `'deuna'` (API independiente, deshabilitada), `'datafast'` (Dataweb futuro/deshabilitado) |
+| `payment_method` | VARCHAR(30) | NO | | | Método: `'transfer'` (transferencia), `'deuna'` (QR manual o API), `'card'` (Dataweb futuro/deshabilitado) |
+| `amount` | DECIMAL(10,2) | NO | | | Importe total tomado desde el pedido en BD |
+| `currency` | VARCHAR(3) | NO | | `'USD'` | Moneda del pago |
+| `status` | ENUM | NO | | `'pending'` | `'pending'`, `'processing'`, `'completed'`, `'failed'`, `'expired'`, `'refunded'` |
+| `transaction_id` | VARCHAR(255) | SI | IDX | NULL | ID o referencia interna/externa de la transacción de pasarela (índice no único). No corresponde a la referencia manual del comprobante (`payment_receipts.transaction_reference`). |
+| `gateway_response_code` | VARCHAR(50) | SI | | NULL | Código de respuesta de la pasarela |
+| `created_at` | TIMESTAMP | SI | | NULL | Fecha de creación del intento de pago |
+| `updated_at` | TIMESTAMP | SI | | NULL | Fecha de actualización del estado de pago |
 
-### Tabla: `payment_transactions` (Historial y Auditoría de Respuestas)
+### Tabla: `payment_transactions` (Historial y Auditoría)
 | Campo | Tipo | Nulo | Llave | Predeterminado | Descripción |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `id` | INT UNSIGNED | NO | PK | | ID autoincremental de log de transacción |
-| `payment_id` | INT UNSIGNED | NO | FK | | Vínculo al registro general de pago |
-| `event_type` | ENUM | NO | | | Tipo de evento: 'request' (envío), 'response' (recepción), 'webhook_received', 'error' |
-| `payload` | JSON | NO | | | Respuesta o petición HTTP cruda y completa del proveedor para depuración |
-| `created_at` | TIMESTAMP | SI | | | Estampa de tiempo exacta del registro de log |
+| `id` | BIGINT UNSIGNED | NO | PK | | ID autoincremental de log de transacción |
+| `payment_id` | BIGINT UNSIGNED | NO | FK | | Vínculo al registro general de pago (`ON DELETE CASCADE`) |
+| `event_type` | ENUM | NO | | | `'request'`, `'response'`, `'webhook_received'`, `'callback_received'`, `'error'` |
+| `payload` | JSON | NO | | | Datos **sanitizados** del evento (claves sensibles redactadas antes de guardar) |
+| `created_at` | TIMESTAMP | SI | | NULL | Estampa de tiempo del registro de log |
+
+### Tabla: `payment_receipts` (Comprobantes de Pago Manual)
+| Campo | Tipo | Nulo | Llave | Predeterminado | Descripción |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `id` | BIGINT UNSIGNED | NO | PK | | Identificador único autoincremental |
+| `order_id` | BIGINT UNSIGNED | NO | FK | | Pedido asociado (`ON DELETE CASCADE`) |
+| `payment_id` | BIGINT UNSIGNED | SI | FK | NULL | Pago manual asociado (`ON DELETE SET NULL`) |
+| `file_path` | VARCHAR(500) | NO | | | Ruta relativa en disco privado `local` (`comprobantes/...`) |
+| `original_filename` | VARCHAR(255) | SI | | NULL | Nombre original del archivo para referencia administrativa |
+| `payment_method` | ENUM | NO | | | `'transfer'` o `'deuna'` (QR manual) |
+| `transaction_reference` | VARCHAR(100) | SI | | NULL | Número/referencia del comprobante introducido por el cliente en pagos manuales (distinto de `payments.transaction_id`) |
+| `rejection_reason` | TEXT | SI | | NULL | Motivo registrado cuando el administrador rechaza el comprobante |
+| `uploaded_at` | TIMESTAMP | NO | | `CURRENT_TIMESTAMP` | Fecha y hora de carga del comprobante |
 
 ### Tabla: `webhook_logs` (Idempotencia y Trazabilidad)
 | Campo | Tipo | Nulo | Llave | Predeterminado | Descripción |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `id` | INT UNSIGNED | NO | PK | | ID autoincremental del log de webhook |
-| `gateway` | VARCHAR(50) | NO | | | Pasarela emisora del webhook (ej. 'stripe') |
-| `event_id` | VARCHAR(150) | NO | UNI | | Identificador único del evento enviado por el gateway para evitar cobros dobles |
-| `payload` | JSON | NO | | | Contenido completo enviado en formato JSON |
-| `processed` | BOOLEAN | NO | | false | Bandera que indica si el evento ya fue aplicado a la base de datos |
-| `created_at` | TIMESTAMP | SI | | | Fecha de recepción de la petición |
-
+| `id` | BIGINT UNSIGNED | NO | PK | | ID autoincremental del log de webhook |
+| `gateway` | VARCHAR(50) | NO | IDX | | Pasarela emisora del webhook (ej. `'deuna'`) |
+| `event_type` | VARCHAR(100) | SI | | NULL | Tipo de evento informado por el proveedor |
+| `event_id` | VARCHAR(255) | NO | UNI | | Identificador único del evento para idempotencia |
+| `payload` | JSON | NO | | | Payload **sanitizado** recibido en formato JSON |
+| `signature_verified` | BOOLEAN | NO | | `false` | Indica si superó la validación de firma |
+| `processed` | BOOLEAN | NO | IDX | `false` | Bandera que indica si el evento ya fue aplicado |
+| `processing_error` | TEXT | SI | | NULL | Detalle de error si falló el procesamiento |
+| `created_at` | TIMESTAMP | SI | | NULL | Fecha de recepción de la petición |
 
 ## 3. Referencias y Dependencias
 *   [05-database/README.md](file:///c:/xampp/htdocs/Almacenes-al-Costo/spec/05-database/README.md)

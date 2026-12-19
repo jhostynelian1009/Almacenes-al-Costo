@@ -1,6 +1,6 @@
 # Documento: Requerimientos Funcionales
 
-> **Alineación vigente:** tarjeta/pasarela es futuro. El MVP exige checkout invitado, transferencia/Deuna, comprobante, revisión autorizada, observación e historial.
+> **Alineación vigente:** el MVP exige checkout invitado, transferencia bancaria activa (con comprobante y revisión administrativa) y soporte opcional para **Deuna QR manual** (únicamente cuando exista un QR oficial válido, independiente de las credenciales de la API). **Datafast POS físico** queda fuera del alcance del sistema web. **Deuna API** y **Datafast Dataweb** conservan infraestructura preparada pero permanecen deshabilitados hasta disponer de contratación, credenciales, sandbox y validación externa.
 
 ## 1. Objetivos del Documento
 Especificar formalmente el listado de requerimientos funcionales requeridos para el desarrollo de los módulos de Cliente y Administrador.
@@ -12,10 +12,13 @@ Especificar formalmente el listado de requerimientos funcionales requeridos para
 *   **RFC-04 (Carrito)**: Permitir agregar, editar cantidades y eliminar productos con persistencia en `localStorage`.
 *   **RFC-05 (Checkout)**: Formulario de captura de datos (Nombre, Cédula/RUC, Dirección, Teléfono, Correo).
 *   **RFC-06 (Confirmación)**: Asignar número correlativo de pedido único al procesar el checkout.
-*   **RFC-07 (Método de Pago)**: Permitir al cliente elegir su método de pago preferido (Tarjeta de crédito/débito, Transferencia Bancaria, Deuna) durante el Checkout.
-*   **RFC-08 (Procesar Pago)**: 
-    *   *Tarjeta*: Redireccionar al flujo seguro de la pasarela de pago o integrar formulario tokenizado en línea.
-    *   *Transferencia / Deuna*: Mostrar datos de cuentas bancarias de la tienda o código QR de Deuna y proveer un selector de archivos (PDF/JPG/PNG) para cargar la captura del comprobante.
+*   **RFC-07 (Método de Pago)**: Permitir al cliente elegir su método de pago preferido entre Transferencia Bancaria y Deuna QR manual cuando esté realmente disponible. El pago con tarjeta/Datafast Dataweb se muestra únicamente como opción visual deshabilitada "Próximamente disponible". Datafast POS físico no forma parte del flujo web.
+*   **RFC-08 (Procesar Pago)**:
+    *   *Transferencia bancaria*: Activa. Mostrar datos de cuentas bancarias de la tienda y proveer un selector de archivos (PDF/JPG/JPEG/PNG/WebP, máximo 4 MB) para cargar la captura del comprobante y referencia opcional.
+    *   *Deuna QR manual*: Independiente de las credenciales de la API. Mostrar el código QR oficial únicamente si `DEUNA_QR_IMAGE_URL` está configurado con una URL (`https://` recomendado; el código también acepta `http://`, que no es cifrado) o ruta relativa que comience con `/` (no `//`) y `deuna` figura en `PAYMENT_ENABLED_METHODS`; proveer carga de comprobante (PDF/JPG/JPEG/PNG/WebP, máximo 4 MB) para revisión administrativa. Si no existe QR oficial, debe permanecer deshabilitado.
+    *   *Deuna API*: Integración independiente mediante `DeunaGateway`, deshabilitada hasta disponer de credenciales y validación externa.
+    *   *Datafast POS físico*: Fuera del alcance del sistema web. No debe exponerse como método seleccionable, crear pagos ni contar con confirmación administrativa específica.
+    *   *Datafast Dataweb*: Mantener la arquitectura de pasarela preparada, pero deshabilitada para compradores mientras no existan contrato, credenciales, sandbox, certificación y reglas tributarias autoritativas.
 *   **RFC-09 (Pantallas de Confirmación/Retorno)**:
     *   *Pago Exitoso*: Mostrar detalles de la orden con estado "PAGADO" (si fue pasarela) y opción de Crear Cuenta.
     *   *Pago Fallido*: Mostrar pantalla de error en transacción con botón para reintentar el cobro.
@@ -36,12 +39,12 @@ Especificar formalmente el listado de requerimientos funcionales requeridos para
     * Las categorías públicas se ordenan primero por `display_order` y después por `name`.
 *   **RFA-05 (Inventario)**: Registro de stock físico, umbrales mínimos de alarma e historial de movimientos.
 *   **RFA-06 (Pedidos)**: Tabla de pedidos clasificada por estado (Pendiente, Validando, PAGADO, Aprobado, Cancelado).
-*   **RFA-07 (Detalle Pedido)**: Visualizador de la información de la orden y del pago. Si es manual, mostrar visor del comprobante cargado y botones para aprobar o rechazar con campo de observaciones. Si es pasarela, mostrar ID de transacción, logs de webhooks, monto liquidado y deshabilitar botones de aprobación manual.
+*   **RFA-07 (Detalle Pedido)**: Visualizador de la información de la orden y del pago. Para transferencia bancaria y Deuna QR manual, mostrar descarga del comprobante cargado y botones para aprobar o rechazar con motivo obligatorio en caso de rechazo. Si en el futuro se habilita la pasarela Datafast Dataweb, mostrar ID de transacción, logs y resultado verificado sin aprobación manual.
 *   **RFA-08 (Clientes)**: Visualizar base de datos de compradores registrados e invitados.
-*   **RFA-09 (Promociones)**: Registro de cupones de descuento válidos para compras en checkout.
+*   **RFA-09 (Promociones)**: *(Funcionalidad futura / pendiente)* Registro de cupones de descuento válidos para compras en checkout. Actualmente no existe una tabla `promotions` en las migraciones.
 *   **RFA-10 (Reportes)**: Exportación simple a Excel y gráficos básicos de ventas por categorías.
 *   **RFA-11 (Usuarios)**: Gestión de administradores del sistema con asignación básica de roles.
-*   **RFA-12 (Configuración)**: Editar datos de contacto de la tienda, datos de cuenta bancaria, código QR de Deuna y llaves de acceso/API de las pasarelas de pago configuradas.
+*   **RFA-12 (Configuración)**: *(Alcance futuro)* Editar datos de contacto de la tienda, datos de cuenta bancaria, código QR de Deuna y llaves de acceso/API de las pasarelas configuradas. Actualmente estos parámetros se gestionan mediante variables de entorno y `config/payment.php`.
 
 ## 4. Referencias y Dependencias
 *   [02-requirements/README.md](file:///c:/xampp/htdocs/Almacenes-al-Costo/spec/02-requirements/README.md)

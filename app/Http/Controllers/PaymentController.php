@@ -42,24 +42,30 @@ class PaymentController extends Controller
         }
 
         $bankConfig = config('payment.bank', []);
-        $enabledMethods = config('payment.enabled_methods', ['transfer']);
+        $enabledMethods = $this->normalizedEnabledMethods();
+        $availableMethods = $this->availablePaymentMethods($enabledMethods);
+        $deunaAvailable = in_array(Payment::METHOD_DEUNA, $availableMethods, true);
+        $deunaQrUrl = $deunaAvailable ? trim((string) config('payment.deuna.qr_image_url', '')) : null;
         $datafastReadiness = $this->paymentService->datafastReadiness($order);
 
         return view('public.orders.payment', [
             'order' => $order,
             'bankConfig' => $bankConfig,
             'enabledMethods' => $enabledMethods,
+            'availableMethods' => $availableMethods,
+            'deunaAvailable' => $deunaAvailable,
+            'deunaQrUrl' => $deunaQrUrl,
             'datafastReadiness' => $datafastReadiness,
         ]);
     }
 
     /**
-     * Initialize a payment for a given method.
+     * Initialize a manual payment (bank transfer or DEUNA QR) for an order.
      */
     public function process(Request $request, string $orderReference): RedirectResponse
     {
         $validated = $request->validate([
-            'payment_method' => ['required', 'string', 'in:transfer,deuna,datafast'],
+            'payment_method' => ['required', 'string', 'in:transfer,deuna'],
         ]);
 
         $order = Order::query()
@@ -71,15 +77,14 @@ class PaymentController extends Controller
         }
 
         $method = $validated['payment_method'];
-        $gateway = match ($method) {
-            'deuna' => 'deuna',
-            'datafast' => 'datafast',
-            default => 'manual',
-        };
-        $paymentMethod = $method === 'datafast' ? Payment::METHOD_CARD : $method;
+        $availableMethods = $this->availablePaymentMethods($this->normalizedEnabledMethods());
+
+        if (! in_array($method, $availableMethods, true)) {
+            return back()->with('error', 'El método de pago seleccionado no está disponible.');
+        }
 
         try {
-            $response = $this->paymentService->initialize($order, $gateway, $paymentMethod);
+            $this->paymentService->initialize($order, Payment::GATEWAY_MANUAL, $method);
         } catch (PaymentOperationException $e) {
             Log::info('Payment initialization rejected', [
                 'order_reference' => $orderReference,
@@ -89,18 +94,11 @@ class PaymentController extends Controller
             return back()->with('error', $e->getMessage());
         }
 
-        if ($method === 'datafast' && $response->transactionId !== null) {
-            return redirect()->route('orders.payment.datafast.widget', [
-                'orderReference' => $orderReference,
-                'paymentReference' => $response->transactionId,
-            ]);
-        }
-
         return redirect()->route('orders.payment.show', ['orderReference' => $orderReference]);
     }
 
     /**
-     * Upload a receipt for a bank transfer or Deuna payment.
+     * Upload a receipt for a bank transfer or DEUNA QR manual payment.
      */
     public function uploadReceipt(UploadReceiptRequest $request, string $orderReference): RedirectResponse
     {
@@ -115,18 +113,29 @@ class PaymentController extends Controller
 
         $file = $request->file('receipt');
         $paymentMethod = $request->validated('payment_method');
-        $reference = $request->validated('transaction_reference');
 
+        if (! in_array($paymentMethod, $this->availablePaymentMethods($this->normalizedEnabledMethods()), true)) {
+            return back()->with('error', 'El método de pago seleccionado no está disponible.');
+        }
+
+        $reference = $request->validated('transaction_reference');
         $payment = $order->payments()
+            ->where('gateway', Payment::GATEWAY_MANUAL)
             ->where('payment_method', $paymentMethod)
             ->where('status', Payment::STATUS_PENDING)
+            ->latest('id')
             ->first();
 
         if ($payment === null) {
             try {
-                $this->paymentService->initialize($order, 'manual', $paymentMethod);
+                $this->paymentService->initialize($order, Payment::GATEWAY_MANUAL, $paymentMethod);
                 $order->refresh();
-                $payment = $order->payments()->where('payment_method', $paymentMethod)->first();
+                $payment = $order->payments()
+                    ->where('gateway', Payment::GATEWAY_MANUAL)
+                    ->where('payment_method', $paymentMethod)
+                    ->where('status', Payment::STATUS_PENDING)
+                    ->latest('id')
+                    ->first();
             } catch (PaymentOperationException $e) {
                 return back()->with('error', $e->getMessage());
             }
@@ -169,5 +178,74 @@ class PaymentController extends Controller
             'status' => $status,
             'gateway' => $gateway,
         ]);
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function normalizedEnabledMethods(): array
+    {
+        $methods = config('payment.enabled_methods', ['transfer']);
+
+        if (! is_array($methods)) {
+            return [];
+        }
+
+        return array_values(array_filter(
+            array_map(static fn (mixed $method): string => is_string($method) ? trim($method) : '', $methods),
+            static fn (string $method): bool => $method !== '',
+        ));
+    }
+
+    /**
+     * @param  array<int, string>  $enabledMethods
+     * @return array<int, string>
+     */
+    private function availablePaymentMethods(array $enabledMethods): array
+    {
+        $available = [];
+
+        if (in_array(Payment::METHOD_TRANSFER, $enabledMethods, true)) {
+            $available[] = Payment::METHOD_TRANSFER;
+        }
+
+        if (in_array(Payment::METHOD_DEUNA, $enabledMethods, true) && $this->deunaQrAvailable()) {
+            $available[] = Payment::METHOD_DEUNA;
+        }
+
+        return $available;
+    }
+
+    /**
+     * DEUNA QR manual depends only on a valid official QR image URL,
+     * never on DEUNA API credentials or DEUNA_ENABLED.
+     */
+    private function deunaQrAvailable(): bool
+    {
+        return $this->isValidQrImageUrl(config('payment.deuna.qr_image_url'));
+    }
+
+    private function isValidQrImageUrl(mixed $value): bool
+    {
+        if (! is_string($value)) {
+            return false;
+        }
+
+        $url = trim($value);
+        if ($url === '') {
+            return false;
+        }
+
+        if (str_starts_with($url, '/') && ! str_starts_with($url, '//')) {
+            return preg_match('/[\s\\\\]/', $url) !== 1;
+        }
+
+        if (filter_var($url, FILTER_VALIDATE_URL) === false) {
+            return false;
+        }
+
+        $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
+
+        return in_array($scheme, ['https', 'http'], true);
     }
 }

@@ -62,6 +62,208 @@ class BankTransferPaymentTest extends TestCase
 
     // ────────────────────────────── Receipt upload ──────────────────────────────
 
+    public function test_payment_page_shows_transfer_selectable_and_future_methods_disabled(): void
+    {
+        config([
+            'payment.enabled_methods' => ['transfer', 'deuna'],
+            'payment.deuna.enabled' => false,
+            'payment.deuna.base_url' => '',
+            'payment.deuna.merchant_id' => '',
+            'payment.deuna.api_key' => '',
+            'payment.deuna.webhook_secret' => '',
+            'payment.deuna.qr_image_url' => '',
+        ]);
+
+        $order = $this->makeOrder();
+
+        $response = $this->get(route('orders.payment.show', $order->reference));
+
+        $response->assertOk();
+        $response->assertSee('Transferencia bancaria');
+        $response->assertSee('name="payment_method" value="transfer"', false);
+        $response->assertSee('Pago con Deuna');
+        $response->assertSee('Estamos preparando esta forma de pago.');
+        $response->assertSee('Próximamente disponible');
+        $response->assertDontSee('name="payment_method" value="deuna"', false);
+        $response->assertDontSee('El código QR de Deuna será configurado pronto');
+        $response->assertSee('Pago con tarjeta');
+        $response->assertDontSee('name="payment_method" value="datafast"', false);
+        $response->assertDontSee('datafast_pos');
+    }
+
+    public function test_backend_rejects_deuna_when_configuration_is_incomplete(): void
+    {
+        Storage::fake('local');
+        config([
+            'payment.enabled_methods' => ['transfer', 'deuna'],
+            'payment.deuna.enabled' => true,
+            'payment.deuna.base_url' => 'https://api.deuna.test',
+            'payment.deuna.merchant_id' => 'merchant-test',
+            'payment.deuna.api_key' => 'api-key-test',
+            'payment.deuna.webhook_secret' => 'webhook-secret-test',
+            'payment.deuna.qr_image_url' => '',
+        ]);
+
+        $order = $this->makeOrder();
+        $file = UploadedFile::fake()->create('deuna.pdf', 100, 'application/pdf');
+
+        $response = $this->post(route('orders.payment.upload', $order->reference), [
+            'receipt' => $file,
+            'payment_method' => 'deuna',
+        ]);
+
+        $response->assertSessionHas('error', 'El método de pago seleccionado no está disponible.');
+        $this->assertDatabaseMissing('payments', [
+            'order_id' => $order->id,
+            'payment_method' => 'deuna',
+        ]);
+        $this->assertSame(Order::STATUS_PENDING_PAYMENT, $order->fresh()->status);
+    }
+
+    public function test_deuna_qr_rejects_unsafe_qr_image_url(): void
+    {
+        Storage::fake('local');
+        config([
+            'payment.enabled_methods' => ['transfer', 'deuna'],
+            'payment.deuna.qr_image_url' => 'javascript:alert(1)',
+        ]);
+
+        $order = $this->makeOrder();
+
+        $this->get(route('orders.payment.show', $order->reference))
+            ->assertOk()
+            ->assertDontSee('name="payment_method" value="deuna"', false)
+            ->assertDontSee('javascript:alert(1)', false);
+
+        $response = $this->post(route('orders.payment.process', $order->reference), [
+            'payment_method' => 'deuna',
+        ]);
+
+        $response->assertSessionHas('error', 'El método de pago seleccionado no está disponible.');
+        $this->assertDatabaseMissing('payments', [
+            'order_id' => $order->id,
+            'payment_method' => 'deuna',
+        ]);
+    }
+
+    public function test_deuna_is_selectable_only_when_full_configuration_is_available(): void
+    {
+        config([
+            'payment.enabled_methods' => ['transfer', 'deuna'],
+            'payment.deuna.enabled' => false,
+            'payment.deuna.base_url' => '',
+            'payment.deuna.merchant_id' => '',
+            'payment.deuna.api_key' => '',
+            'payment.deuna.webhook_secret' => '',
+            'payment.deuna.qr_image_url' => 'https://cdn.example.test/deuna-qr.png',
+        ]);
+
+        $order = $this->makeOrder();
+
+        $response = $this->get(route('orders.payment.show', $order->reference));
+
+        $response->assertOk();
+        $response->assertSee('Pago con Deuna');
+        $response->assertSee('name="payment_method" value="deuna"', false);
+        $response->assertSee('https://cdn.example.test/deuna-qr.png', false);
+    }
+
+    public function test_deuna_qr_manual_flow_uses_manual_gateway_without_api_credentials(): void
+    {
+        Storage::fake('local');
+        Event::fake([OrderApproved::class]);
+        config([
+            'payment.enabled_methods' => ['transfer', 'deuna'],
+            'payment.deuna.enabled' => false,
+            'payment.deuna.base_url' => '',
+            'payment.deuna.merchant_id' => '',
+            'payment.deuna.api_key' => '',
+            'payment.deuna.webhook_secret' => '',
+            'payment.deuna.qr_image_url' => 'https://cdn.example.test/deuna-qr.png',
+        ]);
+
+        $order = $this->makeOrder();
+
+        $this->post(route('orders.payment.process', $order->reference), [
+            'payment_method' => 'deuna',
+        ])->assertRedirect(route('orders.payment.show', $order->reference));
+
+        $this->assertDatabaseHas('payments', [
+            'order_id' => $order->id,
+            'gateway' => Payment::GATEWAY_MANUAL,
+            'payment_method' => Payment::METHOD_DEUNA,
+            'status' => Payment::STATUS_PENDING,
+        ]);
+
+        $file = UploadedFile::fake()->create('deuna-comprobante.png', 100, 'image/png');
+
+        $this->post(route('orders.payment.upload', $order->reference), [
+            'receipt' => $file,
+            'payment_method' => 'deuna',
+            'transaction_reference' => 'DN-123456',
+        ])->assertRedirect(route('orders.confirmation', $order->reference));
+
+        $this->assertSame(Order::STATUS_VALIDATING, $order->fresh()->status);
+
+        $admin = $this->makeAdmin();
+        $this->followingRedirects()
+            ->actingAs($admin)
+            ->post(route('admin.payments.review', $order->id), [
+                'action' => 'approve',
+            ])
+            ->assertOk()
+            ->assertSee("Pago aprobado para el pedido {$order->reference}.");
+
+        $this->assertSame(Order::STATUS_APPROVED, $order->fresh()->status);
+    }
+
+    public function test_admin_show_displays_already_processed_alert_for_non_validating_order(): void
+    {
+        $admin = $this->makeAdmin();
+        $order = $this->makeOrder(Order::STATUS_APPROVED);
+
+        $this->actingAs($admin)
+            ->get(route('admin.payments.show', $order->id))
+            ->assertOk()
+            ->assertSee('Este pedido ya fue procesado (estado: approved).');
+    }
+
+    public function test_upload_receipt_links_new_pending_payment_after_rejection(): void
+    {
+        Storage::fake('local');
+        Event::fake();
+
+        $order = $this->makeOrder(Order::STATUS_PENDING_PAYMENT);
+        $oldFailedPayment = $this->makePayment($order, Payment::STATUS_FAILED);
+        $this->makeReceipt($order, $oldFailedPayment);
+
+        $file = UploadedFile::fake()->create('nuevo-comprobante.pdf', 100, 'application/pdf');
+
+        $this->post(route('orders.payment.upload', $order->reference), [
+            'receipt' => $file,
+            'payment_method' => 'transfer',
+        ])->assertRedirect(route('orders.confirmation', $order->reference));
+
+        $receipt = PaymentReceipt::query()->where('order_id', $order->id)->firstOrFail();
+        $this->assertNotSame($oldFailedPayment->id, $receipt->payment_id);
+        $this->assertSame(Payment::STATUS_PENDING, $receipt->payment->status);
+    }
+
+    public function test_backend_rejects_datafast_and_datafast_pos_methods(): void
+    {
+        $order = $this->makeOrder();
+
+        foreach (['datafast', 'datafast_pos'] as $method) {
+            $response = $this->from(route('orders.payment.show', $order->reference))
+                ->post(route('orders.payment.process', $order->reference), [
+                    'payment_method' => $method,
+                ]);
+
+            $response->assertRedirect(route('orders.payment.show', $order->reference));
+            $response->assertSessionHasErrors(['payment_method']);
+        }
+    }
+
     public function test_valid_receipt_upload_moves_order_to_validating(): void
     {
         Storage::fake('local');

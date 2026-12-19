@@ -157,7 +157,7 @@ class DatafastSecurityTest extends TestCase
                 'payment_method' => 'datafast',
             ]);
 
-        $response->assertSessionHas('error');
+        $response->assertSessionHasErrors(['payment_method']);
         $response->assertSessionMissing('SECRET_DATAFAST_TOKEN');
     }
 

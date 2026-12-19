@@ -240,6 +240,14 @@ class PaymentWebhookTest extends TestCase
             'id' => 'evt_sanitize_001',
             'type' => 'payment.completed',
             'api_key' => 'SHOULD_BE_REDACTED',
+            'Authorization' => 'Bearer SECRET_TOKEN',
+            'card' => [
+                'pan' => '4111111111111111',
+                'CVV' => '123',
+            ],
+            'metadata' => [
+                'webhook_secret' => 'SECRET_WH',
+            ],
         ]);
 
         $signature = hash_hmac('sha256', $body, self::WEBHOOK_SECRET);
@@ -248,7 +256,11 @@ class PaymentWebhookTest extends TestCase
 
         $log = WebhookLog::query()->where('event_id', 'evt_sanitize_001')->first();
         $this->assertNotNull($log);
-        $this->assertNotSame('SHOULD_BE_REDACTED', $log->payload['api_key'] ?? 'NOT_PRESENT');
+        $this->assertSame('[REDACTED]', $log->payload['api_key'] ?? null);
+        $this->assertSame('[REDACTED]', $log->payload['Authorization'] ?? null);
+        $this->assertSame('[REDACTED]', $log->payload['card']['pan'] ?? null);
+        $this->assertSame('[REDACTED]', $log->payload['card']['CVV'] ?? null);
+        $this->assertSame('[REDACTED]', $log->payload['metadata']['webhook_secret'] ?? null);
     }
 
     public function test_terminal_payment_is_not_changed_by_duplicate_webhook(): void

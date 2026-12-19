@@ -48,6 +48,10 @@ class PaymentService
             return $this->initializeDatafast($order, $options);
         }
 
+        if ($gateway === Payment::GATEWAY_DEUNA) {
+            $this->assertDeunaApiReady();
+        }
+
         $adapter = $this->factory->make($gateway);
 
         return DB::transaction(function () use ($order, $gateway, $paymentMethod, $options, $adapter): PaymentResponse {
@@ -193,7 +197,7 @@ class PaymentService
             ),
             default => PaymentResponse::pending(
                 transactionId: $result->merchantTransactionId,
-                message: 'Tu pago con tarjeta esta siendo verificado.',
+                message: 'Tu pago con tarjeta está siendo verificado.',
                 payload: $result->payload,
             ),
         };
@@ -623,7 +627,27 @@ class PaymentService
     }
 
     /**
-     * Remove sensitive keys from any logged payload.
+     * Ensure the independent DEUNA API integration is explicitly enabled and configured.
+     *
+     * @throws PaymentOperationException
+     */
+    private function assertDeunaApiReady(): void
+    {
+        $config = config('payment.deuna', []);
+
+        if (! (bool) ($config['enabled'] ?? false)) {
+            throw PaymentOperationException::providerError('La integración API de Deuna no está habilitada.');
+        }
+
+        foreach (['base_url', 'merchant_id', 'api_key', 'webhook_secret'] as $key) {
+            if (! is_string($config[$key] ?? null) || trim((string) $config[$key]) === '') {
+                throw PaymentOperationException::providerError('La integración API de Deuna no está configurada.');
+            }
+        }
+    }
+
+    /**
+     * Remove sensitive keys recursively from any logged payload (case-insensitive).
      *
      * @param  array<string, mixed>  $payload
      * @return array<string, mixed>
@@ -632,29 +656,51 @@ class PaymentService
     {
         $sensitiveKeys = [
             'api_key',
+            'apikey',
             'secret',
             'password',
             'token',
             'authorization',
             'webhook_secret',
+            'webhooksecret',
+            'signature',
+            'x-deuna-signature',
             'entity_id',
-            'entityId',
+            'entityid',
             'mid',
             'tid',
             'eci',
             'pserv',
             'customer_identification',
-            'identificationDocId',
+            'identificationdocid',
+            'pan',
             'card_number',
+            'cardnumber',
             'cvv',
+            'cvc',
+            'expiry',
+            'expiry_month',
+            'expiry_year',
             'expiration',
+            'expiration_date',
+            'cardholder',
+            'card_holder',
         ];
-        foreach ($sensitiveKeys as $key) {
-            if (isset($payload[$key])) {
-                $payload[$key] = '[REDACTED]';
+
+        $sanitized = [];
+
+        foreach ($payload as $key => $value) {
+            $normalizedKey = is_string($key) ? strtolower($key) : '';
+
+            if ($normalizedKey !== '' && in_array($normalizedKey, $sensitiveKeys, true)) {
+                $sanitized[$key] = '[REDACTED]';
+            } elseif (is_array($value)) {
+                $sanitized[$key] = $this->sanitizedPayload($value);
+            } else {
+                $sanitized[$key] = $value;
             }
         }
 
-        return $payload;
+        return $sanitized;
     }
 }

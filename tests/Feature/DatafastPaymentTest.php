@@ -36,6 +36,8 @@ class DatafastPaymentTest extends TestCase
         $response = $this->get(route('orders.payment.show', $this->makeReadyOrder()->reference));
 
         $response->assertOk();
+        $response->assertSee('Pago con tarjeta');
+        $response->assertSee('Próximamente disponible');
         $response->assertDontSee('value="datafast"', false);
         $response->assertDontSee('Pagar con tarjeta');
     }
@@ -47,11 +49,12 @@ class DatafastPaymentTest extends TestCase
         $response = $this->get(route('orders.payment.show', $order->reference));
 
         $response->assertOk();
-        $response->assertSee('faltan datos', false);
+        $response->assertSee('Pago con tarjeta');
+        $response->assertSee('Próximamente disponible');
         $response->assertDontSee('value="datafast"', false);
     }
 
-    public function test_process_redirects_to_widget_after_checkout_initialization(): void
+    public function test_public_process_rejects_datafast_card_method_without_initializing_dataweb(): void
     {
         Http::fake([
             'https://datafast.test/v1/checkouts' => Http::response([
@@ -62,23 +65,22 @@ class DatafastPaymentTest extends TestCase
 
         [$order] = $this->makeReadyOrderWithInventory();
 
-        $response = $this->post(route('orders.payment.process', $order->reference), [
-            'payment_method' => 'datafast',
-            'amount' => '0.01',
-            'currency' => 'EUR',
-            'payment_status' => 'completed',
-            'order_status' => 'paid',
+        $response = $this->from(route('orders.payment.show', $order->reference))
+            ->post(route('orders.payment.process', $order->reference), [
+                'payment_method' => 'datafast',
+                'amount' => '0.01',
+                'currency' => 'EUR',
+                'payment_status' => 'completed',
+                'order_status' => 'paid',
+            ]);
+
+        $response->assertRedirect(route('orders.payment.show', $order->reference));
+        $response->assertSessionHasErrors(['payment_method']);
+        $this->assertDatabaseMissing('payments', [
+            'order_id' => $order->id,
+            'gateway' => Payment::GATEWAY_DATAFAST,
         ]);
-
-        $payment = Payment::query()->firstOrFail();
-
-        $response->assertRedirect(route('orders.payment.datafast.widget', [
-            'orderReference' => $order->reference,
-            'paymentReference' => $payment->transaction_id,
-        ]));
-        $this->assertSame('112.00', (string) $payment->amount);
-        $this->assertSame('USD', $payment->currency);
-        $this->assertSame(Payment::STATUS_PENDING, $payment->status);
+        Http::assertNothingSent();
         $this->assertSame(Order::STATUS_PENDING_PAYMENT, $order->fresh()->status);
     }
 

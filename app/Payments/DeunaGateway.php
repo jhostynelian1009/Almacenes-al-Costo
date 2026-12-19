@@ -58,7 +58,6 @@ class DeunaGateway implements PaymentGatewayInterface
                 Log::warning('DeunaGateway: initializePayment failed', [
                     'order_reference' => $order->reference,
                     'status' => $response->status(),
-                    'body_preview' => Str::limit($response->body(), 200),
                 ]);
 
                 throw PaymentOperationException::providerError('La pasarela Deuna rechazó la solicitud.');
@@ -134,19 +133,49 @@ class DeunaGateway implements PaymentGatewayInterface
     }
 
     /**
-     * Remove sensitive fields from provider payloads before logging.
+     * Remove sensitive fields recursively from provider payloads before logging (case-insensitive).
      *
      * @param  array<string, mixed>  $payload
      * @return array<string, mixed>
      */
     private function sanitizedPayload(array $payload): array
     {
-        foreach (['api_key', 'secret', 'password', 'token', 'authorization'] as $field) {
-            if (isset($payload[$field])) {
-                $payload[$field] = '[REDACTED]';
+        $sensitiveKeys = [
+            'api_key',
+            'apikey',
+            'secret',
+            'password',
+            'token',
+            'authorization',
+            'webhook_secret',
+            'webhooksecret',
+            'signature',
+            'x-deuna-signature',
+            'pan',
+            'card_number',
+            'cardnumber',
+            'cvv',
+            'cvc',
+            'expiry',
+            'expiration',
+            'cardholder',
+            'card_holder',
+        ];
+
+        $sanitized = [];
+
+        foreach ($payload as $key => $value) {
+            $normalizedKey = is_string($key) ? strtolower($key) : '';
+
+            if ($normalizedKey !== '' && in_array($normalizedKey, $sensitiveKeys, true)) {
+                $sanitized[$key] = '[REDACTED]';
+            } elseif (is_array($value)) {
+                $sanitized[$key] = $this->sanitizedPayload($value);
+            } else {
+                $sanitized[$key] = $value;
             }
         }
 
-        return $payload;
+        return $sanitized;
     }
 }

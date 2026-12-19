@@ -28,19 +28,12 @@
                 <div class="alert alert-danger mb-4">{{ session('error') }}</div>
             @endif
 
-            @php
-                $datafastConfigured = in_array('datafast', $enabledMethods, true) && ($datafastReadiness['enabled'] ?? false);
-                $datafastReady = $datafastConfigured && ($datafastReadiness['ready'] ?? false);
-            @endphp
-
             <div class="row g-4">
                 {{-- Método: Transferencia Bancaria --}}
-                @if (in_array('transfer', $enabledMethods))
+                @if (in_array('transfer', $availableMethods ?? $enabledMethods, true))
                     <div class="col-lg-6">
                         <div class="section-placeholder-card p-4 h-100">
-                            <h2 class="h5 mb-3">
-                                <span class="me-2">🏦</span> Transferencia bancaria
-                            </h2>
+                            <h2 class="h5 mb-3">Transferencia bancaria</h2>
                             <p class="text-body-secondary mb-3">
                                 Realiza una transferencia a la siguiente cuenta y adjunta el comprobante.
                             </p>
@@ -121,32 +114,26 @@
                     </div>
                 @endif
 
-                {{-- Método: Deuna --}}
-                @if (in_array('deuna', $enabledMethods))
-                    <div class="col-lg-6">
-                        <div class="section-placeholder-card p-4 h-100">
-                            <h2 class="h5 mb-3">
-                                <span class="me-2">📱</span> Pago con Deuna
-                            </h2>
+                {{-- Método: Deuna QR manual --}}
+                <div class="col-lg-6">
+                    <div class="section-placeholder-card p-4 h-100 {{ $deunaAvailable ? '' : 'opacity-75' }}" @if (! $deunaAvailable) aria-disabled="true" @endif>
+                        <div class="d-flex justify-content-between align-items-start gap-3 mb-3">
+                            <h2 class="h5 mb-0">Pago con Deuna</h2>
+                            @if (! $deunaAvailable)
+                                <span class="badge text-bg-secondary">Próximamente disponible</span>
+                            @endif
+                        </div>
+
+                        @if ($deunaAvailable)
                             <p class="text-body-secondary mb-3">
                                 Escanea el código QR con la aplicación Deuna para realizar tu pago.
                             </p>
-
-                            @php $deunaQr = config('payment.deuna.qr_image_url', ''); @endphp
-                            @if ($deunaQr)
-                                <div class="text-center mb-4">
-                                    <img src="{{ $deunaQr }}" alt="Código QR Deuna" class="img-fluid" style="max-width: 200px;">
-                                </div>
-                            @else
-                                <div class="alert alert-info mb-4">
-                                    El código QR de Deuna será configurado pronto. Por favor usa la opción de transferencia bancaria.
-                                </div>
-                            @endif
-
+                            <div class="text-center mb-4">
+                                <img src="{{ $deunaQrUrl ?? config('payment.deuna.qr_image_url') }}" alt="Código QR Deuna" class="img-fluid" style="max-width: 200px;">
+                            </div>
                             <p class="small text-body-secondary">
                                 Una vez realizado el pago, adjunta el comprobante generado por Deuna.
                             </p>
-
                             <form
                                 method="POST"
                                 action="{{ route('orders.payment.upload', ['orderReference' => $order->reference]) }}"
@@ -159,59 +146,56 @@
                                     <label for="receipt-deuna" class="form-label">Comprobante Deuna</label>
                                     <input
                                         type="file"
-                                        class="form-control"
+                                        class="form-control @error('receipt') is-invalid @enderror"
                                         id="receipt-deuna"
                                         name="receipt"
                                         accept=".pdf,.jpg,.jpeg,.png,.webp"
                                         required
                                     >
+                                    @error('receipt')
+                                        <div class="invalid-feedback">{{ $message }}</div>
+                                    @enderror
                                     <div class="form-text">PDF, JPEG, PNG o WebP. Máximo 4 MB.</div>
+                                </div>
+
+                                <div class="mb-3">
+                                    <label for="transaction_reference_deuna" class="form-label">
+                                        Número de comprobante <span class="text-body-secondary">(opcional)</span>
+                                    </label>
+                                    <input
+                                        type="text"
+                                        class="form-control"
+                                        id="transaction_reference_deuna"
+                                        name="transaction_reference"
+                                        maxlength="100"
+                                        value="{{ old('transaction_reference') }}"
+                                    >
                                 </div>
 
                                 <button type="submit" class="btn btn-outline-brand w-100">
                                     Enviar comprobante Deuna
                                 </button>
                             </form>
-                        </div>
-                    </div>
-                @endif
-
-                {{-- Metodo: Datafast Dataweb --}}
-                @if ($datafastReady)
-                    <div class="col-lg-6">
-                        <div class="section-placeholder-card p-4 h-100">
-                            <h2 class="h5 mb-3">Tarjeta de debito o credito</h2>
-                            <p class="text-body-secondary mb-3">
-                                Paga con tarjeta mediante el formulario seguro de Datafast Dataweb.
+                        @else
+                            <p class="text-body-secondary mb-0">
+                                Estamos preparando esta forma de pago.
                             </p>
-                            <p class="small text-body-secondary">
-                                Los datos de tu tarjeta seran procesados de forma segura por Datafast.
-                                Almacenes al Costo no almacena el numero, fecha de vencimiento ni CVV de tu tarjeta.
-                            </p>
-
-                            <form
-                                method="POST"
-                                action="{{ route('orders.payment.process', ['orderReference' => $order->reference]) }}"
-                            >
-                                @csrf
-                                <input type="hidden" name="payment_method" value="datafast">
-
-                                <button type="submit" class="btn btn-brand w-100">
-                                    Pagar con tarjeta
-                                </button>
-                            </form>
-                        </div>
+                        @endif
                     </div>
-                @elseif ($datafastConfigured)
-                    <div class="col-lg-6">
-                        <div class="section-placeholder-card p-4 h-100">
-                            <h2 class="h5 mb-3">Tarjeta de debito o credito</h2>
-                            <div class="alert alert-info mb-0">
-                                {{ $datafastReadiness['message'] ?? 'Pago con tarjeta no disponible para este pedido.' }}
-                            </div>
+                </div>
+
+                {{-- Método futuro: Datafast Dataweb --}}
+                <div class="col-lg-6">
+                    <div class="section-placeholder-card p-4 h-100 opacity-75" aria-disabled="true">
+                        <div class="d-flex justify-content-between align-items-start gap-3 mb-3">
+                            <h2 class="h5 mb-0">Pago con tarjeta</h2>
+                            <span class="badge text-bg-secondary">Próximamente disponible</span>
                         </div>
+                        <p class="text-body-secondary mb-0">
+                            Estamos preparando el pago seguro en línea con tarjeta.
+                        </p>
                     </div>
-                @endif
+                </div>
             </div>
         </div>
     </section>

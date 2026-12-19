@@ -6,12 +6,11 @@ return [
     | Métodos de pago habilitados
     |--------------------------------------------------------------------------
     | 'transfer' => Transferencia bancaria manual (comprobante)
-    | 'deuna'    => Pago con QR Deuna
-    | 'datafast' => Datafast Dataweb para tarjetas
+    | 'deuna'    => Pago manual con QR oficial Deuna (requiere DEUNA_QR_IMAGE_URL)
     */
-    'enabled_methods' => array_filter(
-        explode(',', (string) env('PAYMENT_ENABLED_METHODS', 'transfer,deuna,datafast'))
-    ),
+    'enabled_methods' => array_values(array_filter(
+        array_map('trim', explode(',', (string) env('PAYMENT_ENABLED_METHODS', 'transfer')))
+    )),
 
     /*
     |--------------------------------------------------------------------------
@@ -30,18 +29,23 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | Deuna — configuración del adaptador
-    | La integración live está PENDIENTE: sin contrato oficial en el SPEC.
-    | En tests se usa Http::fake(). No se realizan llamadas reales.
+    | Deuna — QR manual e integración API independiente
     |--------------------------------------------------------------------------
+    | 'qr_image_url' corresponde al pago manual con QR oficial y comprobante.
+    | No depende de las credenciales ni de DEUNA_ENABLED.
+    |
+    | Los campos restantes corresponden únicamente a la integración API de
+    | Deuna, deshabilitada hasta disponer de credenciales y validación externa.
+    | En tests se usa Http::fake(). No se realizan llamadas reales.
     */
     'deuna' => [
+        'qr_image_url' => env('DEUNA_QR_IMAGE_URL', ''),
+        'enabled' => (bool) env('DEUNA_ENABLED', false),
         'base_url' => env('DEUNA_BASE_URL', ''),
         'merchant_id' => env('DEUNA_MERCHANT_ID', ''),
         'api_key' => env('DEUNA_API_KEY', ''),
         'webhook_secret' => env('DEUNA_WEBHOOK_SECRET', ''),
         'timeout' => (int) env('DEUNA_TIMEOUT', 30),
-        'qr_image_url' => env('DEUNA_QR_IMAGE_URL', ''),
     ],
 
     /*
@@ -49,8 +53,8 @@ return [
     | Datafast Dataweb
     |--------------------------------------------------------------------------
     | Deshabilitado por defecto. No se deben configurar credenciales reales
-    | hasta contar con activacion Dataweb, credenciales de sandbox y
-    | certificacion Datafast.
+    | hasta contar con activación Dataweb, credenciales de sandbox y
+    | certificación Datafast.
     */
     'datafast' => [
         'enabled' => (bool) env('DATAFAST_ENABLED', false),

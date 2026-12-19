@@ -73,6 +73,38 @@ class PaymentServiceTest extends TestCase
         $this->assertSame(1, $count);
     }
 
+    public function test_deuna_api_initialization_is_blocked_when_disabled(): void
+    {
+        config([
+            'payment.deuna.enabled' => false,
+            'payment.deuna.base_url' => 'https://api.deuna.test',
+            'payment.deuna.merchant_id' => 'merchant-test',
+            'payment.deuna.api_key' => 'api-key-test',
+            'payment.deuna.webhook_secret' => 'webhook-secret-test',
+        ]);
+
+        $order = $this->makeOrder();
+
+        $this->expectException(PaymentOperationException::class);
+        app(PaymentService::class)->initialize($order, Payment::GATEWAY_DEUNA, Payment::METHOD_DEUNA);
+    }
+
+    public function test_deuna_api_initialization_is_blocked_when_credentials_are_missing(): void
+    {
+        config([
+            'payment.deuna.enabled' => true,
+            'payment.deuna.base_url' => '',
+            'payment.deuna.merchant_id' => '',
+            'payment.deuna.api_key' => '',
+            'payment.deuna.webhook_secret' => '',
+        ]);
+
+        $order = $this->makeOrder();
+
+        $this->expectException(PaymentOperationException::class);
+        app(PaymentService::class)->initialize($order, Payment::GATEWAY_DEUNA, Payment::METHOD_DEUNA);
+    }
+
     public function test_initialize_rejects_non_payable_order(): void
     {
         $order = $this->makeOrder('10.00', Order::STATUS_VALIDATING);

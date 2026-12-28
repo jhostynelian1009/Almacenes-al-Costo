@@ -35,6 +35,12 @@
                         <dd class="col-7">{{ $order->customer_email }}</dd>
                         <dt class="col-5">Teléfono</dt>
                         <dd class="col-7">{{ $order->customer_phone }}</dd>
+                        @if ($order->coupon_code !== null)
+                            <dt class="col-5">Subtotal</dt>
+                            <dd class="col-7">$ {{ App\Support\Money::format($order->subtotal) }}</dd>
+                            <dt class="col-5 text-break">Cupón {{ $order->coupon_code }}</dt>
+                            <dd class="col-7">- $ {{ App\Support\Money::format($order->discount_amount) }}</dd>
+                        @endif
                         <dt class="col-5">Total</dt>
                         <dd class="col-7 fw-bold">$ {{ App\Support\Money::format($order->total) }}</dd>
                     </dl>

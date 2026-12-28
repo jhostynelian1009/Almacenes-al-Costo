@@ -223,6 +223,11 @@
                         <dt class="col-7">Subtotal</dt>
                         <dd class="col-5 text-end">$ {{ App\Support\Money::format($order->subtotal) }}</dd>
 
+                        @if ($order->coupon_code !== null)
+                            <dt class="col-7 text-break">Cupón {{ $order->coupon_code }}</dt>
+                            <dd class="col-5 text-end">- $ {{ App\Support\Money::format($order->discount_amount) }}</dd>
+                        @endif
+
                         <dt class="col-7">Costo de envío</dt>
                         <dd class="col-5 text-end">
                             @if ($order->isHomeDelivery() && (float) $order->shipping_cost === 0.0)

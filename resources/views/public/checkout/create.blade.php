@@ -14,7 +14,7 @@
 
             <div class="row g-4">
                 <div class="col-lg-7">
-                    <form class="section-placeholder-card p-4" method="POST" action="{{ route('checkout.review') }}" novalidate>
+                    <form class="section-placeholder-card p-4" id="checkout-form" method="POST" action="{{ route('checkout.review') }}" novalidate>
                         @csrf
 
                         <h2 class="h5 mb-3">Datos del cliente</h2>
@@ -118,7 +118,27 @@
                         <dl class="row mb-0">
                             <dt class="col-6">Subtotal</dt>
                             <dd class="col-6 text-end">$ {{ App\Support\Money::format($cart['subtotal']) }}</dd>
+                            @if ($coupon['coupon_code'] !== null)
+                                <dt class="col-6 text-break">Cupón {{ $coupon['coupon_code'] }}</dt>
+                                <dd class="col-6 text-end">- $ {{ App\Support\Money::format($coupon['discount']) }}</dd>
+                                <dt class="col-6 fw-bold">Total sin envío</dt>
+                                <dd class="col-6 text-end fw-bold">$ {{ App\Support\Money::format($coupon['discounted_subtotal']) }}</dd>
+                            @endif
                         </dl>
+
+                        {{-- These controls belong to the checkout form so that its data is not lost. --}}
+                        <div class="border-top mt-3 pt-3">
+                            @if ($coupon['coupon_code'] !== null)
+                                <button class="btn btn-sm btn-outline-secondary" type="submit" form="checkout-form" formaction="{{ route('checkout.coupon.destroy') }}" name="_method" value="DELETE">Quitar cupón</button>
+                            @else
+                                <label class="form-label" for="coupon_code">Cupón de descuento (opcional)</label>
+                                <div class="input-group has-validation">
+                                    <input class="form-control @error('coupon_code') is-invalid @enderror" id="coupon_code" name="coupon_code" type="text" form="checkout-form" value="{{ is_string(old('coupon_code')) ? old('coupon_code') : '' }}" maxlength="50" autocomplete="off" autocapitalize="characters" spellcheck="false" @error('coupon_code') aria-invalid="true" aria-describedby="coupon-code-error" @enderror>
+                                    <button class="btn btn-outline-brand" type="submit" form="checkout-form" formaction="{{ route('checkout.coupon.store') }}">Aplicar cupón</button>
+                                    @error('coupon_code')<div class="invalid-feedback" id="coupon-code-error">{{ $message }}</div>@enderror
+                                </div>
+                            @endif
+                        </div>
                     </div>
                 </div>
             </div>

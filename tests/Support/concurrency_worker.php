@@ -11,6 +11,7 @@ use App\Exceptions\InventoryOperationException;
 use App\Exceptions\OrderOperationException;
 use App\Exceptions\PaymentOperationException;
 use App\Exceptions\ProductDeletionException;
+use App\Exceptions\PromotionOperationException;
 use App\Jobs\UpdateInventoryOnPayment;
 use App\Models\Inventory;
 use App\Models\Order;
@@ -59,10 +60,10 @@ try {
         ),
         'settle' => (new UpdateInventoryOnPayment($order()))->handle(app(InventoryService::class)),
         'delete' => app(ProductDeletionService::class)->delete(Product::query()->findOrFail($arguments['product'])),
-        'checkout' => ConcurrencyCheckout::place($arguments['cart']),
+        'checkout' => ConcurrencyCheckout::place($arguments['cart'], $arguments['coupon'] ?? null, $arguments['token'] ?? null),
     };
     $result = ['outcome' => 'ok'];
-} catch (OrderOperationException|PaymentOperationException|InventoryOperationException|CheckoutOperationException|ProductDeletionException|ModelNotFoundException $exception) {
+} catch (OrderOperationException|PaymentOperationException|InventoryOperationException|CheckoutOperationException|ProductDeletionException|PromotionOperationException|ModelNotFoundException $exception) {
     $result = ['outcome' => 'rejected', 'message' => $exception->getMessage()];
 } catch (Throwable $exception) {
     $result = ['outcome' => 'error', 'message' => $exception::class.': '.$exception->getMessage()];

@@ -6,7 +6,7 @@
         ['label' => 'Pedidos', 'route' => 'admin.orders.index', 'active' => 'admin.orders.*'],
         ['label' => 'Clientes', 'route' => 'admin.customers.index', 'active' => 'admin.customers.*'],
         ['label' => 'Comprobantes'],
-        ['label' => 'Promociones'],
+        ['label' => 'Promociones', 'route' => 'admin.promotions.index', 'active' => 'admin.promotions.*'],
         ['label' => 'Reportes'],
         ['label' => 'Usuarios'],
         ['label' => 'Configuración'],

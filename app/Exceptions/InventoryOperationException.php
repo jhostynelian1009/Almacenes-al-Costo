@@ -32,6 +32,13 @@ class InventoryOperationException extends DomainException
         return new self('La cantidad a liberar supera el stock reservado.');
     }
 
+    public static function reservedForOrders(int $releasable): self
+    {
+        return new self(
+            "No se puede liberar esa cantidad: el stock reservado está comprometido con pedidos. Unidades que pueden liberarse: {$releasable}.",
+        );
+    }
+
     public static function deletedProduct(): self
     {
         return new self('No se puede modificar el inventario de un producto eliminado.');

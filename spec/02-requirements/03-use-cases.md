@@ -44,6 +44,22 @@ Describir detalladamente los flujos de interacción entre los diferentes actores
         *   Si es Exitosa: Cambia el estado del pedido automáticamente a "PAGADO", consolida el stock restado del inventario de forma definitiva y redirige al cliente a la página de éxito.
         *   Si es Fallida: Libera el stock reservado y redirige al cliente a la página de rechazo con opciones para reintentar.
 
+### CU-04: Recuperación de Pedido por Cliente Invitado
+*   **Actor**: Cliente invitado.
+*   **Precondición**: Existe un pedido sin cuenta asociada (`user_id = NULL`), el cliente conoce su referencia y tiene acceso al correo registrado. El servicio de correo y el worker de colas están operativos.
+*   **Flujo Principal**:
+    1. El cliente abre "Recuperar un pedido" e introduce la referencia.
+    2. El sistema muestra la pantalla para introducir el código, sin confirmar si el pedido existe.
+    3. El sistema envía un código de 8 dígitos al correo registrado en el pedido.
+    4. El cliente introduce el código antes de 10 minutos.
+    5. El sistema valida el código, lo invalida y autoriza ese pedido en la sesión actual.
+    6. El cliente visualiza la confirmación de su pedido.
+*   **Flujos Alternativos**:
+    *   *Referencia inexistente o de una cuenta registrada*: se muestra la misma pantalla del paso 2, pero no se envía ningún código.
+    *   *Código incorrecto, vencido, ya utilizado o con 5 intentos fallidos*: se rechaza con un mensaje único y el cliente puede solicitar otro.
+    *   *Exceso de solicitudes*: se rechaza la solicitud e informa el tiempo de espera.
+    *   *Correo no configurado para entregas reales*: la función se muestra como no disponible.
+
 ## 3. Referencias y Dependencias
 *   [02-requirements/README.md](file:///c:/xampp/htdocs/Almacenes-al-Costo/spec/02-requirements/README.md)
 *   [01-business/03-workflows.md](file:///c:/xampp/htdocs/Almacenes-al-Costo/spec/01-business/03-workflows.md)

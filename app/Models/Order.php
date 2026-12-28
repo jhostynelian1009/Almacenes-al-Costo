@@ -17,6 +17,12 @@ class Order extends Model
 
     public const STATUS_APPROVED = 'approved';
 
+    public const STATUS_PREPARING = 'preparing';
+
+    public const STATUS_SHIPPED = 'shipped';
+
+    public const STATUS_DELIVERED = 'delivered';
+
     public const STATUS_CANCELED = 'canceled';
 
     public const DELIVERY_STORE_PICKUP = 'store_pickup';
@@ -82,6 +88,11 @@ class Order extends Model
     public function receipt(): HasOne
     {
         return $this->hasOne(PaymentReceipt::class);
+    }
+
+    public function statusHistories(): HasMany
+    {
+        return $this->hasMany(OrderStatusHistory::class);
     }
 
     public function isPendingPayment(): bool

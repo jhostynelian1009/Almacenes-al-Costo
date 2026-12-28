@@ -3,7 +3,7 @@
         ['label' => 'Productos'],
         ['label' => 'Categorías', 'route' => 'admin.categories.index', 'active' => 'admin.categories.*'],
         ['label' => 'Inventario', 'route' => 'admin.inventory.index', 'active' => 'admin.inventory.*'],
-        ['label' => 'Pedidos'],
+        ['label' => 'Pedidos', 'route' => 'admin.orders.index', 'active' => 'admin.orders.*'],
         ['label' => 'Clientes'],
         ['label' => 'Comprobantes'],
         ['label' => 'Promociones'],

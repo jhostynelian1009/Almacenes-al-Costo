@@ -104,6 +104,17 @@ Describir detalladamente el propósito, tipo y restricciones de cada columna de 
 | `processing_error` | TEXT | SI | | NULL | Detalle de error si falló el procesamiento |
 | `created_at` | TIMESTAMP | SI | | NULL | Fecha de recepción de la petición |
 
+### Tabla: `order_status_histories` *(EP-009 — migración pendiente)*
+| Campo | Tipo | Nulo | Llave | Predeterminado | Descripción |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `id` | BIGINT UNSIGNED | NO | PK | | Identificador único autoincremental del registro de historial |
+| `order_id` | BIGINT UNSIGNED | NO | FK | | Pedido asociado (`ON DELETE CASCADE`) |
+| `from_status` | VARCHAR(30) | SI | | NULL | Estado anterior del pedido |
+| `to_status` | VARCHAR(30) | NO | | | Nuevo estado aplicado al pedido |
+| `changed_by` | BIGINT UNSIGNED | SI | FK | NULL | Usuario que realizó la transición (`ON DELETE SET NULL`; `NULL` en eventos automáticos) |
+| `reason` | TEXT | SI | | NULL | Motivo u observación (obligatorio en cancelación administrativa) |
+| `created_at` | TIMESTAMP | NO | | `CURRENT_TIMESTAMP` | Fecha y hora exacta de la transición (obligatorio; tabla de solo inserción sin `updated_at`) |
+
 ## 3. Referencias y Dependencias
 *   [05-database/README.md](file:///c:/xampp/htdocs/Almacenes-al-Costo/spec/05-database/README.md)
 *   [05-database/02-schema-definition.md](file:///c:/xampp/htdocs/Almacenes-al-Costo/spec/05-database/02-schema-definition.md)

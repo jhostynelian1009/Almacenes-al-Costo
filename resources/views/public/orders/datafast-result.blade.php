@@ -11,23 +11,7 @@
                 <h1 class="display-6 fw-bold mb-3" id="datafast-result-title">Resultado del pago</h1>
             </header>
 
-            @if ($paymentResponse->status === 'completed')
-                <div class="alert alert-success mb-4">
-                    <h2 class="h5 mb-2">Pago confirmado</h2>
-                    <p class="mb-0">Tu pago con tarjeta fue verificado correctamente. Pedido: <strong>{{ $order->reference }}</strong></p>
-                </div>
-                <a href="{{ route('orders.confirmation', ['orderReference' => $order->reference]) }}" class="btn btn-brand">
-                    Ver confirmacion
-                </a>
-            @elseif ($paymentResponse->status === 'failed')
-                <div class="alert alert-danger mb-4">
-                    <h2 class="h5 mb-2">Pago no completado</h2>
-                    <p class="mb-0">{{ $paymentResponse->message ?? 'Datafast no aprobo el pago.' }}</p>
-                </div>
-                <a href="{{ route('orders.payment.show', ['orderReference' => $order->reference]) }}" class="btn btn-brand">
-                    Intentar nuevamente
-                </a>
-            @else
+            @if ($order->isPayable())
                 <div class="alert alert-warning mb-4">
                     <h2 class="h5 mb-2">Pago en verificacion</h2>
                     <p class="mb-0">
@@ -35,10 +19,20 @@
                         Pedido: <strong>{{ $order->reference }}</strong>
                     </p>
                 </div>
-                <a href="{{ route('orders.confirmation', ['orderReference' => $order->reference]) }}" class="btn btn-brand">
-                    Ver estado del pedido
-                </a>
+            @else
+                <x-public.order-status :order="$order" />
+
+                @if ($hasUnappliedCapture)
+                    <div class="alert alert-warning mb-4" role="alert">
+                        Recibimos un pago con tarjeta que no se aplicó a este pedido. No vuelvas a pagar:
+                        comunícate con la tienda e indica tu referencia.
+                    </div>
+                @endif
             @endif
+
+            <a href="{{ route('orders.confirmation', ['orderReference' => $order->reference]) }}" class="btn btn-brand">
+                Ver estado del pedido
+            </a>
         </div>
     </section>
 @endsection

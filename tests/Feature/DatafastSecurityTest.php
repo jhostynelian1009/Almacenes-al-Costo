@@ -9,10 +9,12 @@ use App\Services\Payments\PaymentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
+use Tests\Support\GrantsOrderAccess;
 use Tests\TestCase;
 
 class DatafastSecurityTest extends TestCase
 {
+    use GrantsOrderAccess;
     use RefreshDatabase;
 
     protected function setUp(): void
@@ -205,7 +207,7 @@ class DatafastSecurityTest extends TestCase
 
     private function makeReadyOrder(): Order
     {
-        $order = Order::query()->create([
+        $order = $this->asOrderOwner(Order::query()->create([
             'reference' => (string) Str::ulid(),
             'checkout_idempotency_key' => (string) Str::ulid(),
             'customer_name' => 'Cliente Datafast',
@@ -226,7 +228,7 @@ class DatafastSecurityTest extends TestCase
             'tax_amount' => '12.00',
             'total' => '112.00',
             'status' => Order::STATUS_PENDING_PAYMENT,
-        ]);
+        ]));
 
         $order->items()->create([
             'product_id' => null,

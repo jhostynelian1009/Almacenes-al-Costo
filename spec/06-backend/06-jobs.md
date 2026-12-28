@@ -129,6 +129,19 @@ Documentar los procesos asíncronos (Jobs y Scheduled Tasks) de **Almacenes al C
 
 ---
 
+### 3.9 `App\Jobs\SendOrderRecoveryCode` *(existente — RFC-11)*
+
+| Atributo | Detalle |
+| :--- | :--- |
+| **Disparado por** | `OrderRecoveryService::request()` |
+| **Cola** | `default` |
+| **Propósito** | Buscar el pedido invitado, generar el código de recuperación y enviarlo al correo registrado. |
+| **Datos que recibe** | Identificador de la solicitud y referencia del pedido. Nunca el código ni el correo. |
+| **Efecto** | Guarda el hash del código y envía `OrderRecoveryCodeMail`. Si la referencia no existe, pertenece a una cuenta o la solicitud venció, termina sin enviar nada. |
+| **Manejo de fallos** | 3 intentos con espera de 10 segundos y límite de 60 segundos por ejecución; cada intento genera un código nuevo. El fallo definitivo se registra en el log con la referencia y el tipo de excepción, sin el código ni el correo. |
+
+---
+
 ## 4. Tareas Programadas (Scheduled Commands)
 
 ### 4.1 `ExpirePaymentReservations` (Cada 5 minutos)

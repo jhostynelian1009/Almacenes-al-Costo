@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Collection;
 
 class Inventory extends Model
 {
@@ -64,6 +65,30 @@ class Inventory extends Model
     public function movements(): HasMany
     {
         return $this->hasMany(InventoryMovement::class);
+    }
+
+    /**
+     * Units still reserved by each order, rebuilt from its movements and keyed by order id.
+     *
+     * Must run inside a transaction that already locked this inventory. It is a locking
+     * read because a plain one would use the transaction snapshot and could miss movements
+     * committed while waiting for that lock. The index is forced so that InnoDB only locks
+     * ranges of this inventory, never the ones where other orders insert their movements.
+     *
+     * @return Collection<int, int>
+     */
+    public function lockedOrderReservations(): Collection
+    {
+        return $this->movements()
+            ->toBase()
+            ->forceIndex('inventory_movements_inventory_id_created_at_index')
+            ->where('reference_type', 'order')
+            ->selectRaw('reference_id, SUM(reserved_delta) AS reserved')
+            ->groupBy('reference_id')
+            ->havingRaw('SUM(reserved_delta) > 0')
+            ->lockForUpdate()
+            ->pluck('reserved', 'reference_id')
+            ->map(fn (mixed $reserved): int => (int) $reserved);
     }
 
     public function scopeAlerting(Builder $query): Builder

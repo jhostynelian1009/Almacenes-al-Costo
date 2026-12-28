@@ -123,6 +123,11 @@ class DeunaGateway implements PaymentGatewayInterface
         $receivedSignature = $request->header('X-Deuna-Signature', '');
         $rawBody = $request->getContent();
 
+        // An empty key would let anyone compute a valid signature.
+        if (trim($this->webhookSecret) === '') {
+            return false;
+        }
+
         if ($receivedSignature === '' || $rawBody === '') {
             return false;
         }

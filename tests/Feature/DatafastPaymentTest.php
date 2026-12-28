@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Events\PaymentCompleted;
+use App\Exceptions\PaymentOperationException;
 use App\Jobs\ReleaseReservedStock;
 use App\Jobs\UpdateInventoryOnPayment;
 use App\Models\Category;
@@ -15,10 +16,12 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use Tests\Support\GrantsOrderAccess;
 use Tests\TestCase;
 
 class DatafastPaymentTest extends TestCase
 {
+    use GrantsOrderAccess;
     use RefreshDatabase;
 
     protected function setUp(): void
@@ -44,7 +47,7 @@ class DatafastPaymentTest extends TestCase
 
     public function test_enabled_but_unready_datafast_is_not_selectable(): void
     {
-        $order = $this->makeUnreadyOrder();
+        $order = $this->asOrderOwner($this->makeUnreadyOrder());
 
         $response = $this->get(route('orders.payment.show', $order->reference));
 
@@ -230,6 +233,29 @@ class DatafastPaymentTest extends TestCase
         $this->assertSame(Payment::STATUS_PENDING, $payment->fresh()->status);
     }
 
+    public function test_checkout_is_not_offered_when_the_order_is_canceled_during_the_provider_call(): void
+    {
+        [$order] = $this->makeReadyOrderWithInventory();
+
+        Http::fake(function () use ($order) {
+            Order::query()->whereKey($order->id)->update(['status' => Order::STATUS_CANCELED]);
+
+            return Http::response(['id' => 'checkoutrace1', 'result' => ['code' => '000.200.100']]);
+        });
+
+        try {
+            app(PaymentService::class)->initialize($order, Payment::GATEWAY_DATAFAST, Payment::METHOD_CARD);
+            $this->fail('Expected PaymentOperationException was not thrown.');
+        } catch (PaymentOperationException $exception) {
+            $this->assertSame(PaymentOperationException::orderNotPayable()->getMessage(), $exception->getMessage());
+        }
+
+        Http::assertSentCount(1);
+        $payment = Payment::query()->where('order_id', $order->id)->sole();
+        $this->assertSame(Payment::STATUS_PENDING, $payment->status);
+        $this->assertSame('checkoutrace1', $this->storedCheckoutId($payment));
+    }
+
     /**
      * @return array{0: Order, 1: Payment, 2: Product}
      */
@@ -332,7 +358,7 @@ class DatafastPaymentTest extends TestCase
 
     private function makeReadyOrder(): Order
     {
-        return Order::query()->create([
+        return $this->asOrderOwner(Order::query()->create([
             'reference' => (string) Str::ulid(),
             'checkout_idempotency_key' => (string) Str::ulid(),
             'customer_name' => 'Cliente Datafast',
@@ -353,7 +379,7 @@ class DatafastPaymentTest extends TestCase
             'tax_amount' => '12.00',
             'total' => '112.00',
             'status' => Order::STATUS_PENDING_PAYMENT,
-        ]);
+        ]));
     }
 
     private function makeUnreadyOrder(): Order

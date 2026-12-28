@@ -3,7 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Exceptions\PaymentOperationException;
-use App\Models\Order;
+use App\Services\Payments\PaymentFactory;
 use App\Services\Payments\PaymentService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -13,6 +13,7 @@ class PaymentWebhookController extends Controller
 {
     public function __construct(
         private readonly PaymentService $paymentService,
+        private readonly PaymentFactory $paymentFactory,
     ) {}
 
     /**
@@ -29,21 +30,31 @@ class PaymentWebhookController extends Controller
     public function handleWebhook(Request $request, string $gateway): JsonResponse
     {
         try {
+            // Rejected notifications must not reach PaymentService.
+            if (! $this->paymentFactory->makeForWebhook($gateway)->validateSignature($request)) {
+                throw PaymentOperationException::invalidSignature();
+            }
+
             $response = $this->paymentService->handleWebhook($request, $gateway);
 
             return response()->json(['status' => 'ok', 'message' => $response->message ?? 'processed'], 200);
         } catch (PaymentOperationException $e) {
             if (str_contains($e->getMessage(), 'firma')) {
-                Log::warning('Webhook invalid signature rejected', [
+                Log::warning('Webhook rejected', [
                     'gateway' => $gateway,
+                    'reason' => $this->signatureRejectionReason($gateway),
                     'ip' => $request->ip(),
                 ]);
 
                 return response()->json(['error' => 'Firma inválida.'], 401);
             }
 
-            // Unknown gateway
-            Log::warning('Webhook unknown gateway', ['gateway' => $gateway]);
+            // Unknown or disabled gateway
+            Log::warning('Webhook rejected', [
+                'gateway' => $gateway,
+                'reason' => 'webhooks_disabled_or_unknown_gateway',
+                'ip' => $request->ip(),
+            ]);
 
             return response()->json(['error' => 'Pasarela no reconocida.'], 400);
         } catch (\InvalidArgumentException $e) {
@@ -57,5 +68,12 @@ class PaymentWebhookController extends Controller
 
             return response()->json(['status' => 'ok'], 200);
         }
+    }
+
+    private function signatureRejectionReason(string $gateway): string
+    {
+        return trim((string) config("payment.{$gateway}.webhook_secret", '')) === ''
+            ? 'webhook_secret_not_configured'
+            : 'invalid_signature';
     }
 }

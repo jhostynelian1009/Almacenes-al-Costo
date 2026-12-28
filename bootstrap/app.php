@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\EnsureOrderOwner;
 use App\Http\Middleware\EnsureUserIsActive;
 use App\Http\Middleware\EnsureUserIsAdmin;
 use Illuminate\Foundation\Application;
@@ -22,6 +23,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'active' => EnsureUserIsActive::class,
             'admin' => EnsureUserIsAdmin::class,
+            'order.owner' => EnsureOrderOwner::class,
         ]);
 
         // EP-005: Exclude payment webhook from CSRF verification
@@ -31,5 +33,5 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        //
+        $exceptions->dontFlash('recovery_code');
     })->create();

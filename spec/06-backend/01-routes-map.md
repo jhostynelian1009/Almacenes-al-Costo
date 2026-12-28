@@ -36,29 +36,43 @@ La URL pública resultante conserva el formato `GET /product/{slug}` y el nombre
 
 Un slug inexistente o perteneciente a un producto no visible responde 404 sin revelar si el registro existe internamente. Disponer de slug no vuelve público al producto: FT-003.4 exige que esté activo, no eliminado lógicamente, asociado a una categoría activa cuyos ancestros estén activos y que tenga un registro Inventory. La generación del slug está controlada por el servidor y no acepta valores enviados libremente durante el alta administrativa. Las vistas mantienen el escape normal de Blade y no existen rutas públicas de mutación para Product.
 
-### Rutas Protegidas (Panel Administrativo - Prefijo `/admin`, Middleware `auth`)
+#### Recuperación de pedidos de invitados (RFC-11)
+
 ```php
-Route::middleware(['auth'])->prefix('admin')->name('admin.')->group(function () {
-    Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
-    
-    // CRUDs
-    Route::resource('products', AdminProductController::class);
-    Route::resource('categories', AdminCategoryController::class);
-    Route::resource('inventories', AdminInventoryController::class)->only(['index', 'edit', 'update']);
-    Route::resource('promotions', AdminPromotionController::class);
-    
-    // Gestión de Pedidos y Validación
-    Route::get('/orders', [AdminOrderController::class, 'index'])->name('orders.index');
-    Route::get('/orders/{id}', [AdminOrderController::class, 'show'])->name('orders.show');
-    Route::post('/orders/{id}/approve', [AdminOrderController::class, 'approve'])->name('orders.approve');
-    Route::post('/orders/{id}/reject', [AdminOrderController::class, 'reject'])->name('orders.reject');
-    Route::get('/orders/{id}/receipt', [AdminOrderController::class, 'downloadReceipt'])->name('orders.receipt.download');
-    
-    // Configuración y Otros
-    Route::get('/settings', [AdminSettingController::class, 'index'])->name('settings.index');
-    Route::post('/settings', [AdminSettingController::class, 'update'])->name('settings.update');
+Route::controller(OrderRecoveryController::class)->prefix('recuperar-pedido')->name('orders.recovery.')->group(function () {
+    Route::get('/', 'create')->name('create');
+    Route::post('/', 'store')->name('store');
+    Route::get('/codigo', 'code')->name('code');
+    Route::post('/codigo', 'verify')->name('verify');
 });
 ```
+
+Son rutas públicas sin parámetros: la referencia y el código viajan únicamente en el cuerpo de solicitudes POST con protección CSRF. La autorización obtenida se aplica después mediante el middleware `order.owner` (`EnsureOrderOwner`) de las rutas públicas del pedido, que responde 404 si la sesión no tiene acceso.
+
+### Fragmento de Rutas Protegidas — Pagos y Pedidos (`/admin`, Middleware `auth`, `active`, `admin`)
+
+> **Nota:** El siguiente bloque es un **fragmento** centrado en EP-005 y EP-009; **no** representa el mapa completo de rutas administrativas. Las demás rutas existentes en `routes/web.php` (`admin.dashboard`, `admin.products.*`, `admin.categories.*`, `admin.inventory.*`) permanecen sin cambios.
+
+```php
+Route::middleware(['auth', 'active', 'admin'])
+    ->prefix('admin')
+    ->name('admin.')
+    ->group(function () {
+        // EP-005 (existentes): Revisión de pagos manuales y comprobantes
+        Route::get('payments', [PaymentReviewController::class, 'index'])->name('payments.index');
+        Route::get('payments/{id}', [PaymentReviewController::class, 'show'])->name('payments.show');
+        Route::post('payments/{id}/review', [PaymentReviewController::class, 'review'])->name('payments.review');
+        Route::get('payments/{id}/receipt', [PaymentReceiptController::class, 'download'])->name('payments.receipt.download');
+
+        // EP-009 (planificadas): Gestión operativa de pedidos
+        Route::get('orders', [OrderController::class, 'index'])->name('orders.index');
+        Route::get('orders/{id}', [OrderController::class, 'show'])->name('orders.show');
+        Route::patch('orders/{id}/status', [OrderController::class, 'updateStatus'])->name('orders.status.update');
+        Route::post('orders/{id}/cancel', [OrderController::class, 'cancel'])->name('orders.cancel');
+    });
+```
+
+> *Nota:* Las rutas `admin.payments.*` ya existen (EP-005) y continúan siendo el único punto de aprobación/rechazo y descarga de comprobantes manuales. En el código actual de EP-005, el parámetro `{id}` de `admin.payments.show`, `admin.payments.review` y `admin.payments.receipt.download` corresponde al **`id` del pedido (`Order::findOrFail($id)`)**. Las rutas `admin.orders.*` se incorporarán en EP-009 sin duplicar EP-005.
 
 ## 3. Referencias y Dependencias
 *   [06-backend/README.md](file:///c:/xampp/htdocs/Almacenes-al-Costo/spec/06-backend/README.md)

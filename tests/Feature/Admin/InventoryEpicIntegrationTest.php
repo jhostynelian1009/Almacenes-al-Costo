@@ -397,7 +397,7 @@ class InventoryEpicIntegrationTest extends TestCase
         sort($expectedRoutes);
 
         $this->assertSame($expectedRoutes, $actualRoutes);
-        $this->assertCount(59, Route::getRoutes());
+        $this->assertCount(67, Route::getRoutes());
 
         foreach ($expectedRoutes as $name) {
             $route = Route::getRoutes()->getByName($name);
@@ -601,7 +601,7 @@ class InventoryEpicIntegrationTest extends TestCase
 
         $this->assertFalse(Schema::hasTable('alerts'));
         $this->assertFalse(Schema::hasColumn('inventories', 'stock_status'));
-        $this->assertCount(59, Route::getRoutes());
+        $this->assertCount(67, Route::getRoutes());
     }
 
     /**

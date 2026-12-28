@@ -17,6 +17,7 @@ Establecer las reglas lógicas e inmutables que norman el comportamiento del sis
 *   **RN-06 — Bloqueo temporal de stock**: Al iniciar una transacción con Tarjeta, el stock se reserva temporalmente por **15 minutos**. Si el pago falla o expira, el stock se libera automáticamente (Job). Si el pago es exitoso, la reserva se consolida como descuento definitivo.
 *   **RN-07 — Montos calculados en servidor**: El total del pedido siempre se calcula en el servidor (a partir de los precios en base de datos). El cliente no puede manipular precios desde el frontend.
 *   **RN-08 — Idempotencia de webhooks**: Un evento de webhook con el mismo `event_id` solo se procesa una vez. Los reintentos de la pasarela siempre reciben un HTTP 200 sin efectos secundarios adicionales.
+*   **RN-09 — Recuperación de pedidos de invitados**: Un cliente que compró sin cuenta puede recuperar el acceso a su pedido demostrando que controla el correo registrado en él. Solo aplica a pedidos con `orders.user_id = NULL`; los pedidos vinculados a una cuenta dependen siempre de la autenticación de su propietario. Requisito: [RFC-11](file:///c:/xampp/htdocs/Almacenes-al-Costo/spec/02-requirements/01-functional-requirements.md).
 
 ---
 
@@ -26,19 +27,32 @@ Establecer las reglas lógicas e inmutables que norman el comportamiento del sis
 
 Los estados del pedido reflejan el **estado operativo** del proceso de fulfillment, independientemente del estado del cobro.
 
-| Estado | Código | Descripción | Transición siguiente |
-| :--- | :--- | :--- | :--- |
-| Borrador | `draft` | Pedido creado durante el proceso de checkout antes de confirmar pago. Uso interno, no visible al cliente. | `pending_payment` |
-| Pendiente de Pago | `pending_payment` | Pedido registrado, esperando inicio o confirmación de pago. | `paid` / `validating` / `canceled` |
-| Pagado | `paid` | Cobro confirmado automáticamente por la pasarela vía webhook. El stock se descuenta definitivamente. | `preparing` / `canceled` (por admin) |
-| Validando | `validating` | El cliente subió el comprobante manual. Esperando revisión del Administrador. | `approved` / `pending_payment` (si se rechaza para re-subir) |
-| Aprobado | `approved` | Administrador confirmó el pago manual. El stock se descuenta definitivamente. | `preparing` |
-| En preparación | `preparing` | El administrador inició la preparación del pedido para despacho. | `shipped` |
-| Despachado | `shipped` | El pedido fue entregado al courier. | `delivered` / `canceled` |
-| Entregado | `delivered` | El cliente recibió el pedido (estado final exitoso). | — |
-| Cancelado | `canceled` | Pedido cancelado (pago fallido, expiración, rechazo, o por admin). El stock se libera si estaba reservado. | — |
+| Estado | Código | Descripción | Transición siguiente permitida | Responsable |
+| :--- | :--- | :--- | :--- | :--- |
+| Pendiente de Pago | `pending_payment` | Pedido registrado desde checkout con reserva de stock, esperando inicio o confirmación de pago. | `validating` (subida comprobante), `paid` (pasarela), `canceled` (cancelación admin o fallo pasarela) | EP-004 / EP-005 / **EP-009** (cancelación admin) |
+| Validando | `validating` | El cliente subió el comprobante manual. Esperando revisión del Administrador. | `approved` / `pending_payment` (rechazo para re-subir) | **EP-005** (NO duplicar en EP-009) |
+| Pagado | `paid` | Cobro confirmado automáticamente por pasarela. El stock reservado se descuenta definitivamente. | `preparing` | **EP-009** |
+| Aprobado | `approved` | Administrador confirmó el pago manual en EP-005. El stock reservado se descuenta definitivamente. | `preparing` | **EP-009** |
+| En preparación | `preparing` | El administrador inició la preparación del pedido para despacho o retiro. | `shipped` | **EP-009** |
+| Despachado | `shipped` | El pedido fue entregado al courier o puesto en ruta de entrega. | `delivered` | **EP-009** |
+| Entregado | `delivered` | El cliente recibió el pedido (estado final exitoso). | — | — |
+| Cancelado | `canceled` | Pedido cancelado (desde `pending_payment` por admin en EP-009, o por fallo de pasarela). El stock reservado se libera mediante `InventoryService::release()` / `ReleaseReservedStock`. | — | EP-005 / **EP-009** |
 
-> **Nota de implementación**: Para el MVP V1.0, se implementan los estados: `pending_payment`, `paid`, `validating`, `approved`, `preparing`, y `canceled`. Los estados `shipped` y `delivered` se documentan para consistencia de diseño pero su gestión queda fuera del alcance del MVP.
+> **Reglas operativas EP-009 (vigentes):**
+> - Los 8 estados anteriores coinciden exactamente con el `ENUM` migrado en `orders.status` (`draft` no existe en la migración real y no se utiliza).
+> - **Cancelación administrativa:** permitida **únicamente** desde `pending_payment`. Debe ejecutarse dentro de una transacción con `lockForUpdate()` sobre el registro `orders` y liberar las reservas de inventario usando los servicios existentes (`ReleaseReservedStock` / `InventoryService::release()`).
+> - **Concurrencia con pagos/webhooks:** la cancelación administrativa y los procesos que actualizan pedidos desde pagos/webhooks (`PaymentService`) deben coordinarse mediante transacciones y bloqueos compatibles (`lockForUpdate()`) sobre el mismo pedido (`orders`). Una notificación tardía de pago **no** debe reactivar un pedido `canceled` ni cambiarlo a `paid`; la anomalía debe registrarse para revisión administrativa (log/registro de auditoría), sin implementar reembolsos en EP-009.
+> - **No se permite** la cancelación automática ni operativa desde `approved`, `paid`, `preparing`, `shipped`, `delivered` o `validating`.
+> - **No se incluyen devoluciones ni reembolsos** en EP-009.
+> - **Trazabilidad obligatoria (historial completo):** **toda** modificación de `orders.status` debe generar un registro inmutable en `order_status_histories` mediante un mecanismo compartido por todos los flujos que cambian el estado del pedido (sin trasladar la lógica de pagos de EP-005 a EP-009):
+>   - Creación inicial en checkout: `NULL → pending_payment`.
+>   - Subida de comprobante manual: `pending_payment → validating`.
+>   - Aprobación manual (EP-005): `validating → approved`.
+>   - Rechazo manual (EP-005): `validating → pending_payment`.
+>   - Confirmación de pasarela: `pending_payment → paid`.
+>   - Transiciones operativas de EP-009 (`approved`/`paid → preparing → shipped → delivered`).
+>   - Cancelación administrativa (`pending_payment → canceled`) o fallo de pasarela (`pending_payment → canceled`).
+> - **Separación con EP-005:** la aprobación y rechazo de comprobantes manuales (`validating → approved` y `validating → pending_payment`) permanecen exclusivamente en `Admin\PaymentReviewController` y `PaymentService`. EP-009 no aprueba pagos, no gestiona `validating`, no asigna `approved` ni `paid` como destino y solo enlaza a la revisión de EP-005 sin duplicarla.
 
 ### 3.2 Ciclo de Vida del Pago (`payments.status`)
 

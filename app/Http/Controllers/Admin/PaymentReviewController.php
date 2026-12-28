@@ -80,7 +80,7 @@ class PaymentReviewController extends Controller
 
         try {
             if ($action === 'approve') {
-                $this->paymentService->approveManualPayment($order, $payment);
+                $this->paymentService->approveManualPayment($order, $payment, $request->user());
 
                 Log::info('Admin approved manual payment', [
                     'order_reference' => $order->reference,
@@ -93,7 +93,7 @@ class PaymentReviewController extends Controller
             }
 
             // reject
-            $this->paymentService->rejectManualPayment($order, $payment, (string) $reason);
+            $this->paymentService->rejectManualPayment($order, $payment, (string) $reason, $request->user());
 
             Log::info('Admin rejected manual payment', [
                 'order_reference' => $order->reference,

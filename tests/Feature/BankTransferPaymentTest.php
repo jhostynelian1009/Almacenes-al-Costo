@@ -14,10 +14,12 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Tests\Support\GrantsOrderAccess;
 use Tests\TestCase;
 
 class BankTransferPaymentTest extends TestCase
 {
+    use GrantsOrderAccess;
     use RefreshDatabase;
 
     // ────────────────────────────── Public payment page access ──────────────────────────────
@@ -542,7 +544,7 @@ class BankTransferPaymentTest extends TestCase
 
     private function makeOrder(string $status = Order::STATUS_PENDING_PAYMENT): Order
     {
-        return Order::query()->create([
+        return $this->asOrderOwner(Order::query()->create([
             'reference' => (string) Str::ulid(),
             'checkout_idempotency_key' => (string) Str::ulid(),
             'customer_name' => 'Test User',
@@ -553,7 +555,7 @@ class BankTransferPaymentTest extends TestCase
             'shipping_cost' => '0.00',
             'total' => '25.00',
             'status' => $status,
-        ]);
+        ]));
     }
 
     private function makePayment(Order $order, string $status = Payment::STATUS_PENDING): Payment

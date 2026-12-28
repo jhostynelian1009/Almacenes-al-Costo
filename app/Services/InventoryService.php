@@ -7,7 +7,9 @@ use App\Models\Inventory;
 use App\Models\InventoryMovement;
 use App\Models\User;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Throwable;
 
 class InventoryService
 {
@@ -173,12 +175,20 @@ class InventoryService
                     }
                 }
 
+                // Product first and then inventory, like the checkout (whose order items lock
+                // the product) and ProductDeletionService.
+                $product = Inventory::query()
+                    ->findOrFail($inventoryId)
+                    ->product()
+                    ->sharedLock()
+                    ->firstOrFail();
+
                 $lockedInventory = Inventory::query()
                     ->whereKey($inventoryId)
                     ->lockForUpdate()
                     ->firstOrFail();
 
-                if ($lockedInventory->product()->firstOrFail()->trashed()) {
+                if ($product->trashed()) {
                     throw InventoryOperationException::deletedProduct();
                 }
 
@@ -190,6 +200,16 @@ class InventoryService
                     $stockBefore,
                     $reservedBefore,
                 );
+
+                if ($type === InventoryMovement::TYPE_RELEASE) {
+                    $this->ensureReleaseKeepsOtherOrders(
+                        $lockedInventory,
+                        $validatedValue,
+                        $normalizedReferenceType,
+                        $normalizedReferenceId,
+                    );
+                }
+
                 $stockDelta = $stockAfter - $stockBefore;
                 $reservedDelta = $reservedAfter - $reservedBefore;
 
@@ -216,7 +236,8 @@ class InventoryService
                     'idempotency_key' => $normalizedKey,
                 ]);
             });
-        } catch (QueryException $exception) {
+        } catch (QueryException|InventoryOperationException $exception) {
+            // A concurrent request with the same key may have completed this operation first.
             if ($normalizedKey === null) {
                 throw $exception;
             }
@@ -240,6 +261,29 @@ class InventoryService
                 $normalizedReferenceId,
                 $exception,
             );
+        }
+    }
+
+    /**
+     * A release may only use the units of its own order plus those reserved without an
+     * order. Whatever the movements show as reserved by other orders is untouchable.
+     */
+    private function ensureReleaseKeepsOtherOrders(
+        Inventory $lockedInventory,
+        int $quantity,
+        ?string $referenceType,
+        ?int $referenceId,
+    ): void {
+        $reservedByOthers = $lockedInventory->lockedOrderReservations()
+            ->when(
+                $referenceType === 'order',
+                fn (Collection $reservations): Collection => $reservations->except([$referenceId]),
+            )
+            ->sum();
+        $releasable = max(0, $lockedInventory->reserved_stock - $reservedByOthers);
+
+        if ($quantity > $releasable) {
+            throw InventoryOperationException::reservedForOrders($releasable);
         }
     }
 
@@ -421,7 +465,7 @@ class InventoryService
         int|string|null $actorId,
         ?string $referenceType,
         ?int $referenceId,
-        ?QueryException $previous = null,
+        ?Throwable $previous = null,
     ): InventoryMovement {
         $expectedStockDelta = match ($type) {
             InventoryMovement::TYPE_ENTRY => $value,

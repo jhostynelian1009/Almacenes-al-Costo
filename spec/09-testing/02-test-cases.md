@@ -44,6 +44,18 @@ Definir los escenarios exactos de prueba de aceptación y técnicos que el siste
     2. El sistema detiene inmediatamente el procesamiento lógico de la orden.
     3. El sistema responde al servidor de la pasarela con un código de estado `200 OK` para evitar bucles, asegurando que no haya deducción de stock duplicada ni envíos duplicados de emails.
 
+### Test Case 06: Recuperación de Pedido Invitado (RFC-11)
+*   **Cobertura automatizada**: `tests/Feature/GuestOrderRecoveryTest.php`, con el envío de correo simulado.
+*   **Acción**: Perder la sesión de una compra invitada, solicitar la recuperación con la referencia e introducir el código recibido.
+*   **Resultado Esperado**:
+    1. El código correcto abre únicamente el pedido recuperado; los demás siguen respondiendo 404.
+    2. Se rechaza el código incorrecto, vencido (más de 10 minutos), reutilizado, reemplazado por otro o introducido desde otra sesión.
+    3. Tras 5 intentos fallidos se rechaza también el código correcto.
+    4. Se rechaza la cuarta solicitud en una hora para la misma referencia y la undécima desde la misma IP.
+    5. Un pedido inexistente y uno de una cuenta registrada responden igual que uno recuperable y no generan ningún correo.
+    6. El código no aparece en texto plano en la caché, la cola ni la sesión.
+    7. Con un mailer sin entrega real, la función se muestra como no disponible.
+
 ## 3. Referencias y Dependencias
 *   [09-testing/README.md](file:///c:/xampp/htdocs/Almacenes-al-Costo/spec/09-testing/README.md)
 *   [08-security/02-upload-security.md](file:///c:/xampp/htdocs/Almacenes-al-Costo/spec/08-security/02-upload-security.md)

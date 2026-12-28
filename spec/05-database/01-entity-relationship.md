@@ -25,6 +25,8 @@ erDiagram
     PAYMENTS o|--o{ PAYMENT_RECEIPTS : "vinculado (nullable, sin UNIQUE)"
     USERS o|--o{ INVENTORY_MOVEMENTS : "registra (nullable)"
     INVENTORIES ||--o{ INVENTORY_MOVEMENTS : "posee"
+    ORDERS ||--o{ ORDER_STATUS_HISTORIES : "registra transiciones (EP-009)"
+    USERS o|--o{ ORDER_STATUS_HISTORIES : "cambia estado (nullable, EP-009)"
 
     USERS {
         bigint id PK
@@ -148,8 +150,19 @@ erDiagram
         string processing_error "nullable"
         timestamp created_at "nullable"
     }
+    ORDER_STATUS_HISTORIES {
+        bigint id PK
+        bigint order_id FK
+        string from_status "nullable"
+        string to_status
+        bigint changed_by FK "nullable"
+        text reason "nullable"
+        timestamp created_at "not null"
+    }
 ```
 
+> **Entidades planificadas para EP-009 (migración pendiente):** `ORDER_STATUS_HISTORIES` todavía no existe en `database/migrations/`; se incorporará mediante una nueva migración en EP-009 para auditar cada transición operativa de `orders.status`.
+>
 > **Entidades conceptuales/futuras (sin migración actual):** `PROMOTIONS` y `SETTINGS` no existen en `database/migrations/` actualmente. Se conservan como referencia de diseño futuro y no se deben asumir como tablas disponibles hasta crear sus migraciones.
 
 ---
@@ -169,6 +182,8 @@ erDiagram
 | `PAYMENTS` → `PAYMENT_RECEIPTS` | 0..1 a 0..N (BD) | `payment_receipts.payment_id` es nullable (`ON DELETE SET NULL`) y tiene índice **no único** (permite múltiples filas). En aplicación, `Payment::receipt()` usa relación `HasOne`. |
 | `ORDERS` → `PAYMENT_RECEIPTS` | 0..N (BD) | La migración define índice **no único** en `order_id` (permite múltiples filas). En aplicación, `Order::receipt()` usa `HasOne` y `ReceiptUploadService::store()` usa `updateOrCreate(['order_id' => $order->id], ...)`. |
 | `ORDERS` → `ORDER_ITEMS` | 0..N (BD) / 1..N (checkout) | La migración no impone en BD un mínimo de ítems por pedido (`0..N`). En el flujo de aplicación, `CheckoutService::placeOrder()` valida que el carrito no esté vacío y crea los ítems dentro de una transacción (`1..N`). Los ítems son snapshots de producto/precio. |
+| `ORDERS` → `ORDER_STATUS_HISTORIES` | 0..N (EP-009) | Tabla planificada (inmutable, solo inserción, sin `updated_at`). Registra `from_status`, `to_status`, `changed_by` (nullable, `ON DELETE SET NULL`), `reason` y `created_at` obligatorio en cada cambio de `orders.status` de cualquier flujo (checkout, EP-005, pasarelas y EP-009). |
+| `USERS` → `ORDER_STATUS_HISTORIES` | 0..1 a 0..N (EP-009) | `changed_by` es nullable (`ON DELETE SET NULL`) para admitir transiciones automáticas del sistema (ej. webhooks o jobs) y preservar historial si se elimina el usuario. |
 | `WEBHOOK_LOGS` | independiente | No tiene FK a `PAYMENTS` por diseño: el log es previo a la verificación y puede fallar antes de resolverse. |
 
 La eliminación de una categoría se restringe cuando tiene subcategorías o productos asociados. Las categorías inactivas se excluyen del sitio público y las categorías públicas se ordenan por `display_order` y luego por `name`.

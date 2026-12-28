@@ -79,22 +79,32 @@ Definir las responsabilidades, métodos y lógica esperada de cada controlador d
 
 ---
 
+### `OrderRecoveryController` *(existente — RFC-11)*
+
+Delega toda la lógica en `OrderRecoveryService`.
+
+*   **`create()`**: Muestra el formulario de referencia o el aviso de no disponibilidad.
+*   **`store(RequestOrderRecoveryRequest $request)`**: Valida el formato de la referencia, solicita la recuperación y redirige a `orders.recovery.code`. Si se superan los límites, vuelve al formulario con el tiempo de espera.
+*   **`code()`**: Muestra el formulario del código. Sin una solicitud previa en la sesión, redirige a `orders.recovery.create`.
+*   **`verify(VerifyOrderRecoveryRequest $request)`**: Valida el formato del código y lo verifica. Si es correcto redirige a `orders.confirmation`; si no, vuelve al formulario con un mensaje genérico.
+
+---
+
 ## 3. Controladores Administrativos (`Admin\`)
 
-### `Admin\OrderController`
+### `Admin\OrderController` *(planificado para EP-009)*
 
-*   **`index(Request $request)`**: Lista pedidos paginados. Filtra por `status` (`pending_payment`, `validating`, `paid`, `approved`, `preparing`, `canceled`). Filtra por rango de fechas y número de orden.
-*   **`show(int $id)`**: Vista de detalle del pedido. Si es pago manual: muestra visor del comprobante y botones de aprobación/rechazo. Si es pasarela: muestra ID de transacción, logs de `payment_transactions` y deshabilita botones de aprobación manual (la pasarela ya lo aprobó).
-*   **`downloadReceipt(int $id)`**: Endpoint protegido que retorna el binario del comprobante mediante `Storage::response()`. Solo accesible desde el panel admin.
-*   **`approve(int $id)`**:
-    1.  Valida que el pedido tenga `status = validating` (solo pagos manuales).
-    2.  Actualiza `order.status = approved`.
-    3.  Despacha evento `OrderApproved` (el Listener se encarga del descuento de inventario).
-*   **`reject(Request $request, int $id)`**:
-    1.  Valida que el pedido tenga `status = validating`.
-    2.  Valida el campo `reason` (motivo de rechazo, requerido).
-    3.  Actualiza `payment_receipts.rejection_reason`.
-    4.  Actualiza `order.status = pending_payment` (el cliente puede re-subir comprobante).
+Coordina únicamente la gestión operativa de pedidos, delegando toda lógica transaccional e historial en `OrderStatusService`. **No duplica** la aprobación/rechazo de comprobantes ni la descarga de archivos de EP-005 (`Admin\PaymentReviewController` y `Admin\PaymentReceiptController`).
+
+*   **`index(Request $request)`**: Lista pedidos paginados (`withQueryString()`) con eager loading (`items`, `payments`, `receipt`). Permite búsqueda por `reference`, `customer_name`, `customer_email`, `customer_identification`, y filtros por `status`, `delivery_method` (`store_pickup`, `home_delivery`) y rango de fechas (`created_at`).
+*   **`show(int $id)`**: Vista detallada operativa del pedido (datos del cliente, entrega/facturación, ítems snapshot, totales/impuestos, intentos de pago, historial `order_status_histories` con usuario y fecha). Si el pedido tiene comprobante o está en `validating`, muestra enlace a `admin.payments.show` sin duplicar formularios de revisión. *(Nota verificada en código: actualmente `PaymentReviewController::show(int $id)` ejecuta `Order::query()->findOrFail($id)`, por lo que la ruta recibe `$order->id`, no `$payment->id`.)*
+*   **`updateStatus(UpdateOrderStatusRequest $request, int $id)`**: Delega en `OrderStatusService::transition()` para avanzar únicamente por transiciones operativas válidas (`approved → preparing`, `paid → preparing`, `preparing → shipped`, `shipped → delivered`). No permite aprobar pagos, gestionar `validating`, ni asignar `approved` o `paid` como estados destino. Registra usuario responsable, motivo opcional y fecha en `order_status_histories`.
+*   **`cancel(CancelOrderRequest $request, int $id)`**: Delega en `OrderStatusService::cancelPendingOrder()`. Permitido **únicamente** desde `pending_payment`, con motivo obligatorio. Coordina la transacción con bloqueo `lockForUpdate()` sobre el pedido y libera las reservas de inventario usando los servicios existentes (`ReleaseReservedStock` / `InventoryService::release()`). Rechaza cancelaciones de pedidos con pagos aprobados (`approved` / `paid`) o en estados posteriores.
+
+### `Admin\PaymentReviewController` y `Admin\PaymentReceiptController` *(existentes — EP-005)*
+
+*   `index()` / `show()` / `review()`: Revisión de comprobantes manuales (`validating → approved` y `validating → pending_payment`) delegada en `PaymentService`.
+*   `download()`: Descarga protegida del archivo privado en disco `local` (`comprobantes/...`).
 
 ### `Admin\CategoryController`
 *   Delega la gestión de categorías jerárquicas en la capa de aplicación y valida `name` y `slug` como únicos.

@@ -126,7 +126,64 @@ Constructores estáticos disponibles: `pending()`, `completed()`, `failed()`, `w
 
 ---
 
-## 8. Referencias y Dependencias
+## 8. Servicio planificado EP-009: `App\Services\OrderStatusService`
+
+*(Pendiente de implementar en EP-009; reutiliza `Order`, `OrderStatusHistory`, `InventoryService` / `ReleaseReservedStock`.)*
+
+**Propósito**: Centralizar las transiciones operativas de `orders.status`, la cancelación segura de pedidos pendientes de pago y el registro de auditoría en `order_status_histories`.
+
+**Reglas obligatorias**:
+*   **Transiciones operativas permitidas**:
+    *   `approved` → `preparing`
+    *   `paid` → `preparing`
+    *   `preparing` → `shipped`
+    *   `shipped` → `delivered`
+    *   `pending_payment` → `canceled` (exclusivamente vía `cancelPendingOrder()`)
+*   **Transiciones prohibidas en `OrderStatusService`**:
+    *   No permitir que EP-009 apruebe pagos ni gestione transiciones desde `validating`.
+    *   No permitir que EP-009 asigne `approved`, `paid` ni `validating` como estados destino.
+    *   La aprobación (`validating → approved`) y el rechazo (`validating → pending_payment`) de comprobantes siguen siendo responsabilidad exclusiva de **EP-005** (`PaymentService` / `PaymentReviewController`).
+    *   No permitir cancelaciones automáticas ni manuales desde `approved`, `paid`, `preparing`, `shipped`, `delivered` o `validating`.
+    *   No implementar devoluciones ni reembolsos en EP-009.
+*   **Historial compartido de transiciones (`order_status_histories`)**:
+    *   Toda modificación de `orders.status` en cualquier flujo del sistema debe registrar una entrada inmutable (solo inserción, `created_at` obligatorio, sin `updated_at`) mediante un registrador compartido, sin trasladar lógica de pagos de EP-005 a EP-009:
+        *   Creación inicial (checkout): `NULL → pending_payment`.
+        *   Subida de comprobante manual: `pending_payment → validating`.
+        *   Aprobación manual (EP-005): `validating → approved`.
+        *   Rechazo manual (EP-005): `validating → pending_payment`.
+        *   Confirmación de pasarela: `pending_payment → paid`.
+        *   Transiciones operativas de EP-009 (`approved`/`paid → preparing → shipped → delivered`).
+        *   Cancelación administrativa (`pending_payment → canceled`) o fallo de pasarela (`pending_payment → canceled`).
+*   **Atomicidad, concurrencia e idempotencia**:
+    *   Tanto `OrderStatusService` (transiciones y cancelación) como los procesos de pagos/webhooks (`PaymentService`) deben coordinarse mediante `DB::transaction()` y `lockForUpdate()` sobre el mismo registro `orders`.
+    *   Una notificación tardía de pago/webhook **no** debe reactivar un pedido `canceled` ni cambiarlo a `paid`; debe registrar la anomalía para revisión administrativa (log/auditoría), sin ejecutar reembolsos.
+    *   Al cancelar desde `pending_payment`, liberar las reservas de inventario usando los servicios existentes (`ReleaseReservedStock` o `InventoryService::release()` con claves de idempotencia consistentes).
+
+---
+
+## 9. Servicio: `App\Services\OrderRecoveryService` *(existente — RFC-11)*
+
+**Propósito**: Devolver a un cliente invitado el acceso a un único pedido tras verificar que controla el correo registrado.
+
+| Método | Responsabilidad |
+| :--- | :--- |
+| `isAvailable(): bool` | Indica si el mailer configurado realiza entregas. Rechaza `log`, `array`, mailers inexistentes y los compuestos (`failover`, `roundrobin`) que incluyan alguno de ellos. No comprueba credenciales, conexión ni worker. |
+| `hasPendingChallenge(): bool` | Indica si la sesión tiene una solicitud de recuperación asociada. |
+| `request(string $reference, ?string $ip): ?int` | Aplica los límites, crea la solicitud y despacha `SendOrderRecoveryCode`. Devuelve los segundos de espera si se superó un límite. |
+| `sendCode(string $challengeId, string $reference): void` | Ejecutado por el job: busca el pedido invitado, genera el código, guarda su hash y envía `OrderRecoveryCodeMail`. |
+| `verify(string $code): ?Order` | Comprueba el código, lo invalida, regenera el identificador de sesión y autoriza el pedido. Devuelve `null` ante cualquier fallo. |
+
+**Reglas**:
+*   **Persistencia**: la solicitud vive en la caché de Laravel hasta su vencimiento; no utiliza tablas propias. La sesión solo guarda su identificador aleatorio.
+*   **Protección del código**: HMAC-SHA256 con `APP_KEY`, ligado a la solicitud y comparado con `hash_equals()`.
+*   **Concurrencia**: los intentos y el consumo del código se serializan con `Cache::lock()`.
+*   **No enumeración**: la solicitud HTTP no consulta el pedido; siempre crea la solicitud y despacha el job, exista o no la referencia.
+*   **Límites**: `RateLimiter` con ventanas de una hora, por referencia (3) y por IP (10).
+*   **Autorización**: se concede mediante `OrderAccessService::grantToSession()`, que solo admite pedidos con `user_id = NULL`. El acceso dura lo que dure la sesión.
+
+---
+
+## 10. Referencias y Dependencias
 *   [06-backend/README.md](file:///c:/xampp/htdocs/Almacenes-al-Costo/spec/06-backend/README.md)
 *   [03-architecture/01-system-architecture.md](file:///c:/xampp/htdocs/Almacenes-al-Costo/spec/03-architecture/01-system-architecture.md)
 *   [08-security/02-upload-security.md](file:///c:/xampp/htdocs/Almacenes-al-Costo/spec/08-security/02-upload-security.md)

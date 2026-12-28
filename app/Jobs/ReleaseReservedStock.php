@@ -37,6 +37,15 @@ class ReleaseReservedStock implements ShouldQueue
         $this->onQueue('critical');
     }
 
+    /**
+     * Single key per order and product, shared by every flow that releases a canceled
+     * order, so the same reservation can never be released twice.
+     */
+    public static function idempotencyKey(string $orderReference, int $productId): string
+    {
+        return "release-failed:{$orderReference}:{$productId}";
+    }
+
     public function handle(InventoryService $inventoryService): void
     {
         $order = $this->order->loadMissing(['items.product.inventory']);
@@ -51,7 +60,7 @@ class ReleaseReservedStock implements ShouldQueue
                 $inventory,
                 $item->quantity,
                 reason: "Liberación de reserva por fallo/expiración {$order->reference}",
-                idempotencyKey: "release-failed:{$order->reference}:{$item->product_id}",
+                idempotencyKey: self::idempotencyKey($order->reference, (int) $item->product_id),
                 referenceType: 'order',
                 referenceId: $order->id,
             );

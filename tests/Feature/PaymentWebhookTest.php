@@ -19,7 +19,7 @@ class PaymentWebhookTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['payment.deuna.webhook_secret' => self::WEBHOOK_SECRET]);
+        config(['payment.deuna.enabled' => true, 'payment.deuna.webhook_secret' => self::WEBHOOK_SECRET]);
     }
 
     // ────────────────────────────── Signature validation ──────────────────────────────

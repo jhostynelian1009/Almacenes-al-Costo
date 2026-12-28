@@ -79,7 +79,7 @@ class PublicSiteCompletionTest extends TestCase
         $this->assertTrue(Route::has('catalog.show'));
         $this->assertTrue(Route::has('cart.index'));
         $this->assertTrue(Route::has('checkout.create'));
-        $this->assertCount(59, Route::getRoutes());
+        $this->assertCount(67, Route::getRoutes());
     }
 
     private function createPublicProduct(

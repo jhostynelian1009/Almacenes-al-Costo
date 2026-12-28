@@ -6,10 +6,13 @@ use App\Exceptions\PaymentOperationException;
 use App\Http\Requests\UploadReceiptRequest;
 use App\Models\Order;
 use App\Models\Payment;
+use App\Services\OrderAccessService;
+use App\Services\OrderStatusHistoryRecorder;
 use App\Services\Payments\PaymentService;
 use App\Services\ReceiptUploadService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
 
@@ -18,6 +21,8 @@ class PaymentController extends Controller
     public function __construct(
         private readonly PaymentService $paymentService,
         private readonly ReceiptUploadService $receiptUploadService,
+        private readonly OrderStatusHistoryRecorder $statusHistoryRecorder,
+        private readonly OrderAccessService $orderAccess,
     ) {}
 
     /**
@@ -30,15 +35,14 @@ class PaymentController extends Controller
             ->where('reference', $orderReference)
             ->firstOrFail();
 
-        // If already paid/approved, redirect to confirmation
-        if (in_array($order->status, [Order::STATUS_PAID, Order::STATUS_APPROVED], true)) {
+        // Only orders pending payment can start a payment
+        if (! $order->isPayable()) {
             return redirect()->route('orders.confirmation', ['orderReference' => $orderReference])
-                ->with('info', 'Este pedido ya fue pagado.');
-        }
-
-        if ($order->status === Order::STATUS_VALIDATING) {
-            return redirect()->route('orders.confirmation', ['orderReference' => $orderReference])
-                ->with('info', 'Tu comprobante está siendo revisado.');
+                ->with('info', match ($order->status) {
+                    Order::STATUS_VALIDATING => 'Tu comprobante está siendo revisado.',
+                    Order::STATUS_CANCELED => 'Este pedido fue cancelado y no admite pagos.',
+                    default => 'Este pedido ya fue pagado.',
+                });
         }
 
         $bankConfig = config('payment.bank', []);
@@ -143,8 +147,28 @@ class PaymentController extends Controller
 
         try {
             $this->receiptUploadService->validateFile($file);
-            $this->receiptUploadService->store($file, $order, $paymentMethod, $reference, $payment);
-            $order->update(['status' => Order::STATUS_VALIDATING]);
+
+            DB::transaction(function () use ($file, $order, $paymentMethod, $reference, $payment, $request): void {
+                $lockedOrder = Order::query()
+                    ->whereKey($order->getKey())
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                if (! $lockedOrder->isPayable()) {
+                    throw PaymentOperationException::orderNotPayable();
+                }
+
+                $fromStatus = $lockedOrder->status;
+
+                $this->receiptUploadService->store($file, $lockedOrder, $paymentMethod, $reference, $payment);
+                $lockedOrder->update(['status' => Order::STATUS_VALIDATING]);
+                $this->statusHistoryRecorder->record(
+                    $lockedOrder,
+                    $fromStatus,
+                    Order::STATUS_VALIDATING,
+                    $request->user(),
+                );
+            });
 
             Log::info('Receipt submitted, order moved to validating', [
                 'order_reference' => $orderReference,
@@ -171,11 +195,12 @@ class PaymentController extends Controller
             $order = Order::query()->where('reference', $orderReference)->first();
         }
 
-        $status = $order?->status ?? 'unknown';
+        if ($order !== null && ! $this->orderAccess->allows($order, $request->user())) {
+            $order = null;
+        }
 
         return view('public.orders.payment-callback', [
             'order' => $order,
-            'status' => $status,
             'gateway' => $gateway,
         ]);
     }

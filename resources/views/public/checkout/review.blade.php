@@ -79,6 +79,10 @@
                         <dl class="row mb-4">
                             <dt class="col-6">Subtotal</dt>
                             <dd class="col-6 text-end">$ {{ App\Support\Money::format($review['subtotal']) }}</dd>
+                            @if ($review['coupon_code'] !== null)
+                                <dt class="col-6 text-break">Cupón {{ $review['coupon_code'] }}</dt>
+                                <dd class="col-6 text-end">- $ {{ App\Support\Money::format($review['discount']) }}</dd>
+                            @endif
                             <dt class="col-6">Envío</dt>
                             <dd class="col-6 text-end">{{ $review['shipping_label'] }}</dd>
                             <dt class="col-6 fw-bold">Total</dt>

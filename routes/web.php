@@ -10,6 +10,7 @@ use App\Http\Controllers\Admin\OrderController;
 use App\Http\Controllers\Admin\PaymentReceiptController;
 use App\Http\Controllers\Admin\PaymentReviewController;
 use App\Http\Controllers\Admin\ProductController;
+use App\Http\Controllers\Admin\PromotionController;
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\NewPasswordController;
 use App\Http\Controllers\Auth\PasswordResetLinkController;
@@ -47,6 +48,8 @@ Route::delete('/carrito/items/{product:slug}', [CartController::class, 'destroy'
 Route::delete('/carrito', [CartController::class, 'clear'])->name('cart.clear');
 
 Route::get('/checkout', [CheckoutController::class, 'create'])->name('checkout.create');
+Route::post('/checkout/coupon', [CheckoutController::class, 'applyCoupon'])->name('checkout.coupon.store');
+Route::delete('/checkout/coupon', [CheckoutController::class, 'removeCoupon'])->name('checkout.coupon.destroy');
 Route::post('/checkout/review', [CheckoutController::class, 'review'])->name('checkout.review');
 Route::post('/checkout', [CheckoutController::class, 'store'])->name('checkout.store');
 
@@ -143,6 +146,11 @@ Route::middleware(['auth', 'active', 'admin'])
         // EP-010: Customers (read-only)
         Route::get('customers', [CustomerController::class, 'index'])
             ->name('customers.index');
+
+        // EP-011: Coupons (never deleted, only deactivated)
+        Route::patch('promotions/{promotion}/status', [PromotionController::class, 'updateStatus'])
+            ->name('promotions.status');
+        Route::resource('promotions', PromotionController::class)->except(['show', 'destroy']);
 
         // EP-005: Payment review
         Route::get('payments', [PaymentReviewController::class, 'index'])

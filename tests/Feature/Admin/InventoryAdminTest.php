@@ -40,7 +40,7 @@ class InventoryAdminTest extends TestCase
         sort($expectedNames);
 
         $this->assertSame($expectedNames, $actualNames);
-        $this->assertCount(68, Route::getRoutes());
+        $this->assertCount(76, Route::getRoutes());
 
         foreach ($expected as $name => $methods) {
             $route = Route::getRoutes()->getByName($name);

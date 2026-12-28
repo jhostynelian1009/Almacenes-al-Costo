@@ -32,6 +32,7 @@ class Order extends Model
 
     protected $fillable = [
         'user_id',
+        'promotion_id',
         'reference',
         'checkout_idempotency_key',
         'customer_name',
@@ -48,6 +49,8 @@ class Order extends Model
         'delivery_reference',
         'notes',
         'subtotal',
+        'coupon_code',
+        'discount_amount',
         'shipping_cost',
         'tax_base_zero',
         'tax_base_taxable',
@@ -63,6 +66,7 @@ class Order extends Model
     {
         return [
             'subtotal' => 'decimal:2',
+            'discount_amount' => 'decimal:2',
             'shipping_cost' => 'decimal:2',
             'tax_base_zero' => 'decimal:2',
             'tax_base_taxable' => 'decimal:2',
@@ -74,6 +78,11 @@ class Order extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function promotion(): BelongsTo
+    {
+        return $this->belongsTo(Promotion::class);
     }
 
     public function items(): HasMany

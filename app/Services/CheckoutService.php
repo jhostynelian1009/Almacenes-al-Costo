@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Exceptions\CheckoutOperationException;
 use App\Exceptions\InventoryOperationException;
+use App\Exceptions\PromotionOperationException;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\User;
@@ -20,11 +21,16 @@ class CheckoutService
 
     private const CHECKOUT_COMPLETED_REFERENCE_KEY = 'checkout.completed_reference';
 
+    private const COUPON_CODE_KEY = 'checkout.coupon_code';
+
+    private const REVIEWED_DISCOUNT_KEY = 'checkout.reviewed_discount';
+
     public function __construct(
         private readonly Session $session,
         private readonly CartService $cartService,
         private readonly InventoryService $inventoryService,
         private readonly OrderStatusHistoryRecorder $statusHistoryRecorder,
+        private readonly PromotionService $promotionService,
     ) {}
 
     /**
@@ -58,6 +64,49 @@ class CheckoutService
         return is_string($token) && $token !== '' ? $token : null;
     }
 
+    /**
+     * @throws PromotionOperationException
+     */
+    public function applyCoupon(string $code): void
+    {
+        $quote = $this->promotionService->quote($code, $this->cartService->summary()['subtotal']);
+
+        $this->session->put(self::COUPON_CODE_KEY, $quote['promotion']->code);
+        $this->discardReview();
+    }
+
+    public function removeCoupon(): void
+    {
+        $this->session->forget(self::COUPON_CODE_KEY);
+        $this->discardReview();
+    }
+
+    public function couponCode(): ?string
+    {
+        $code = $this->session->get(self::COUPON_CODE_KEY);
+
+        return is_string($code) && $code !== '' ? $code : null;
+    }
+
+    /**
+     * Applied coupon and its effect over the given products subtotal.
+     *
+     * @return array{coupon_code: ?string, discount: string, discounted_subtotal: string}
+     *
+     * @throws PromotionOperationException
+     */
+    public function couponSummary(string $subtotal): array
+    {
+        $code = $this->couponCode();
+        $discount = $code === null ? '0.00' : $this->promotionService->quote($code, $subtotal)['discount'];
+
+        return [
+            'coupon_code' => $code,
+            'discount' => $discount,
+            'discounted_subtotal' => Money::subtract($subtotal, $discount),
+        ];
+    }
+
     public function shippingCost(string $deliveryMethod): string
     {
         return '0.00';
@@ -79,11 +128,15 @@ class CheckoutService
      *         line_subtotal: string
      *     }>,
      *     subtotal: string,
+     *     coupon_code: ?string,
+     *     discount: string,
      *     shipping_cost: string,
      *     shipping_label: string,
      *     total: string,
      *     checkout_data: array<string, mixed>
      * }
+     *
+     * @throws PromotionOperationException
      */
     public function buildReviewSummary(): array
     {
@@ -96,7 +149,10 @@ class CheckoutService
         $cartSummary = $this->cartService->summary();
         $deliveryMethod = (string) ($checkoutData['delivery_method'] ?? Order::DELIVERY_STORE_PICKUP);
         $shippingCost = $this->shippingCost($deliveryMethod);
-        $total = Money::add($cartSummary['subtotal'], $shippingCost);
+        $coupon = $this->couponSummary($cartSummary['subtotal']);
+        $total = Money::add($coupon['discounted_subtotal'], $shippingCost);
+
+        $this->session->put(self::REVIEWED_DISCOUNT_KEY, $coupon['discount']);
 
         return [
             'items' => collect($cartSummary['items'])
@@ -109,6 +165,8 @@ class CheckoutService
                 ->values()
                 ->all(),
             'subtotal' => $cartSummary['subtotal'],
+            'coupon_code' => $coupon['coupon_code'],
+            'discount' => $coupon['discount'],
             'shipping_cost' => $shippingCost,
             'shipping_label' => $this->shippingLabel($deliveryMethod),
             'total' => $total,
@@ -116,6 +174,9 @@ class CheckoutService
         ];
     }
 
+    /**
+     * @throws PromotionOperationException
+     */
     public function placeOrder(?User $actor = null): Order
     {
         $completedReference = $this->session->get(self::CHECKOUT_COMPLETED_REFERENCE_KEY);
@@ -153,8 +214,8 @@ class CheckoutService
         $deliveryMethod = (string) ($checkoutData['delivery_method'] ?? Order::DELIVERY_STORE_PICKUP);
         $shippingCost = $this->shippingCost($deliveryMethod);
         $subtotal = $cartSummary['subtotal'];
-        $total = Money::add($subtotal, $shippingCost);
         $reference = (string) Str::ulid();
+        $couponCode = $this->couponCode();
 
         $sortedItems = collect($cartSummary['items'])
             ->sortBy(fn (array $item): int => $item['product']->getKey())
@@ -167,11 +228,24 @@ class CheckoutService
                 $deliveryMethod,
                 $shippingCost,
                 $subtotal,
-                $total,
+                $couponCode,
                 $reference,
                 $idempotencyToken,
                 $actor,
             ): Order {
+                $promotion = null;
+                $discount = '0.00';
+
+                if ($couponCode !== null) {
+                    // It must be the first read of the transaction. See PromotionService::quote().
+                    ['promotion' => $promotion, 'discount' => $discount] = $this->promotionService
+                        ->quote($couponCode, $subtotal, lock: true);
+
+                    if (bccomp($discount, (string) $this->session->get(self::REVIEWED_DISCOUNT_KEY, '0.00'), 2) !== 0) {
+                        throw PromotionOperationException::discountChanged();
+                    }
+                }
+
                 foreach ($sortedItems as $item) {
                     $product = $item['product'];
                     $product->loadMissing('inventory');
@@ -183,6 +257,7 @@ class CheckoutService
 
                 $order = Order::query()->create([
                     'user_id' => $actor?->getKey(),
+                    'promotion_id' => $promotion?->getKey(),
                     'reference' => $reference,
                     'checkout_idempotency_key' => $idempotencyToken,
                     'customer_name' => (string) $checkoutData['customer_name'],
@@ -199,8 +274,10 @@ class CheckoutService
                     'delivery_reference' => $checkoutData['delivery_reference'] ?? null,
                     'notes' => $checkoutData['notes'] ?? null,
                     'subtotal' => $subtotal,
+                    'coupon_code' => $promotion?->code,
+                    'discount_amount' => $discount,
                     'shipping_cost' => $shippingCost,
-                    'total' => $total,
+                    'total' => Money::add(Money::subtract($subtotal, $discount), $shippingCost),
                     'status' => Order::STATUS_PENDING_PAYMENT,
                 ]);
 
@@ -246,14 +323,32 @@ class CheckoutService
             throw $exception instanceof CheckoutOperationException
                 ? $exception
                 : CheckoutOperationException::reservationFailed();
+        } catch (PromotionOperationException $exception) {
+            // The same confirmation sent twice: the first one took the last use of the coupon.
+            $order = Order::query()->where('checkout_idempotency_key', $idempotencyToken)->first();
+
+            if ($order === null) {
+                throw $exception;
+            }
         }
 
         $this->cartService->clear();
         $this->session->put(self::CHECKOUT_COMPLETED_REFERENCE_KEY, $order->reference);
-        $this->session->forget(self::CHECKOUT_DATA_KEY);
-        $this->session->forget(self::CHECKOUT_TOKEN_KEY);
+        $this->removeCoupon();
 
         return $order;
+    }
+
+    /**
+     * A page reviewed before a coupon change must not place an order with another total.
+     */
+    private function discardReview(): void
+    {
+        $this->session->forget([
+            self::CHECKOUT_DATA_KEY,
+            self::CHECKOUT_TOKEN_KEY,
+            self::REVIEWED_DISCOUNT_KEY,
+        ]);
     }
 
     private function reservationIdempotencyKey(string $orderReference, int $productId): string

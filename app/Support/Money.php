@@ -25,6 +25,11 @@ final class Money
         return $total;
     }
 
+    public static function subtract(string|float|int $amount, string|float|int $deduction): string
+    {
+        return bcsub((string) $amount, (string) $deduction, 2);
+    }
+
     public static function normalize(string|float|int $amount): string
     {
         return bcadd((string) $amount, '0', 2);

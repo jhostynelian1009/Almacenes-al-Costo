@@ -78,6 +78,10 @@
                         <dl class="row mb-4">
                             <dt class="col-6">Subtotal</dt>
                             <dd class="col-6 text-end">$ {{ App\Support\Money::format($order->subtotal) }}</dd>
+                            @if ($order->coupon_code !== null)
+                                <dt class="col-6 text-break">Cupón {{ $order->coupon_code }}</dt>
+                                <dd class="col-6 text-end">- $ {{ App\Support\Money::format($order->discount_amount) }}</dd>
+                            @endif
                             <dt class="col-6">Envío</dt>
                             <dd class="col-6 text-end">{{ $shippingLabel }}</dd>
                             <dt class="col-6 fw-bold">Total</dt>

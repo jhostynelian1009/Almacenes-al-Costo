@@ -194,7 +194,25 @@ La migración de transición `database/migrations/2026_07_22_000004_add_slug_to_
 
 ---
 
-## 3. Tablas Conceptuales / Futuras (sin migración actual)
+## 3. Tablas Planificadas para EP-009 (migración pendiente)
+
+### Tabla: `order_status_histories`
+*(Pendiente de crear mediante nueva migración en EP-009; no modificar migraciones históricas)*
+*   `id` BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY
+*   `order_id` BIGINT UNSIGNED NOT NULL FOREIGN KEY REFERENCES `orders(id)` ON DELETE CASCADE
+*   `from_status` VARCHAR(30) NULL (Estado previo del pedido; `NULL` únicamente si se registra el evento inicial de creación)
+*   `to_status` VARCHAR(30) NOT NULL (Nuevo estado del pedido: valores de `orders.status`)
+*   `changed_by` BIGINT UNSIGNED NULL FOREIGN KEY REFERENCES `users(id)` ON DELETE SET NULL (Usuario responsable del cambio; `NULL` para transiciones automáticas del sistema)
+*   `reason` TEXT NULL (Motivo u observación del cambio; obligatorio al cancelar desde administración)
+*   `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP (Solo inserción, inmutable; sin `updated_at`)
+*   **ÍNDICE**: `INDEX idx_order_status_histories_order_created (order_id, created_at)`
+*   **ÍNDICE**: `INDEX idx_order_status_histories_changed_by (changed_by)`
+
+> **Configuración Eloquent planificada (`OrderStatusHistory`):** tabla de solo inserción sin `updated_at`, por lo que el modelo deberá definir `public const UPDATED_AT = null;` (conservando `created_at` obligatorio) y no exponer operaciones de actualización ni eliminación. El registro histórico será compartido por todos los flujos que modifican `orders.status`.
+
+---
+
+## 4. Tablas Conceptuales / Futuras (sin migración actual)
 
 No existen migraciones ni modelos en el repositorio actual para las siguientes tablas; se conservan únicamente como referencia de diseño futuro:
 
@@ -203,7 +221,7 @@ No existen migraciones ni modelos en el repositorio actual para las siguientes t
 
 ---
 
-## 4. Referencias y Dependencias
+## 5. Referencias y Dependencias
 *   [05-database/README.md](file:///c:/xampp/htdocs/Almacenes-al-Costo/spec/05-database/README.md)
 *   [05-database/01-entity-relationship.md](file:///c:/xampp/htdocs/Almacenes-al-Costo/spec/05-database/01-entity-relationship.md)
 *   [05-database/03-data-dictionary.md](file:///c:/xampp/htdocs/Almacenes-al-Costo/spec/05-database/03-data-dictionary.md)

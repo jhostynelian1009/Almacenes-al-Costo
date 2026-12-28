@@ -7,6 +7,7 @@ Estructurar de manera lógica el mapa de navegación del sitio web y los flujos 
 
 ### Flujo de Navegación del Cliente
 *   **Inicio** (Landing) -> **Catálogo** (Filtros y Búsqueda) -> **Detalle del Producto** -> **Carrito** (Modal o Vista) -> **Checkout** -> **Confirmación del Pedido** -> **Método de Pago** -> **Subir Comprobante** -> **Confirmación Final** -> **Crear Cuenta (Opcional)**.
+*   **Pie de página** -> **Recuperar un pedido** (Referencia) -> **Ingresa tu código** -> **Confirmación del Pedido**. *(Solo pedidos de invitados, RFC-11.)*
 
 ### Flujo de Navegación del Administrador
 *   **Login Admin** -> **Dashboard** (Inicio)

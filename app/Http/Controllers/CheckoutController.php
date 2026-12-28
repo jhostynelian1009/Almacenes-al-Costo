@@ -7,6 +7,7 @@ use App\Exceptions\CheckoutOperationException;
 use App\Http\Requests\CheckoutFormRequest;
 use App\Services\CartService;
 use App\Services\CheckoutService;
+use App\Services\OrderAccessService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\View\View;
 
@@ -15,6 +16,7 @@ class CheckoutController extends Controller
     public function __construct(
         private readonly CartService $cartService,
         private readonly CheckoutService $checkoutService,
+        private readonly OrderAccessService $orderAccess,
     ) {}
 
     public function create(): View|RedirectResponse
@@ -70,6 +72,8 @@ class CheckoutController extends Controller
                 ->route('cart.index')
                 ->with('error', $exception->getMessage());
         }
+
+        $this->orderAccess->grantToSession($order);
 
         return redirect()
             ->route('orders.confirmation', $order->reference)

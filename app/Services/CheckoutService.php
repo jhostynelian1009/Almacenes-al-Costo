@@ -24,6 +24,7 @@ class CheckoutService
         private readonly Session $session,
         private readonly CartService $cartService,
         private readonly InventoryService $inventoryService,
+        private readonly OrderStatusHistoryRecorder $statusHistoryRecorder,
     ) {}
 
     /**
@@ -202,6 +203,13 @@ class CheckoutService
                     'total' => $total,
                     'status' => Order::STATUS_PENDING_PAYMENT,
                 ]);
+
+                $this->statusHistoryRecorder->record(
+                    $order,
+                    null,
+                    Order::STATUS_PENDING_PAYMENT,
+                    $actor,
+                );
 
                 foreach ($sortedItems as $item) {
                     /** @var Product $product */

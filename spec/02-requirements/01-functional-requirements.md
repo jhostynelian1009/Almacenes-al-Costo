@@ -24,6 +24,18 @@ Especificar formalmente el listado de requerimientos funcionales requeridos para
     *   *Pago Fallido*: Mostrar pantalla de error en transacción con botón para reintentar el cobro.
     *   *Pago Pendiente*: Mostrar estado en proceso (esperando respuesta de la pasarela o validación manual) e instrucciones.
 *   **RFC-10 (Crear Cuenta)**: Permitir registrar una contraseña en la pantalla de confirmación para guardar el perfil de cliente.
+*   **RFC-11 (Recuperación de Pedido Invitado)**: Permitir que un cliente invitado recupere el acceso a su pedido después de perder la sesión con la que compró (`orders.recovery.*`).
+    *   **Solicitud:** el cliente introduce la referencia del pedido (`orders.reference`, ULID de 26 caracteres; no distingue mayúsculas de minúsculas). El correo no se solicita ni se muestra.
+    *   **Envío del código:** el sistema envía un código al correo registrado en el pedido (`orders.customer_email`).
+    *   **Código:** 8 dígitos generados con un generador criptográficamente seguro, con vigencia de 10 minutos contados desde la solicitud.
+    *   **Intentos:** máximo 5 intentos fallidos por solicitud; después se rechaza incluso el código correcto y es necesario pedir otro.
+    *   **Límite de solicitudes:** 3 por hora por referencia y 10 por hora por dirección IP. Al superarlo se informa el tiempo de espera, exista o no el pedido.
+    *   **Almacenamiento:** se conserva únicamente un hash del código, nunca el texto plano. El código tampoco aparece en URLs ni en los datos de la cola.
+    *   **Uso único y sesión:** el código se invalida al utilizarse y solo sirve en la sesión que lo solicitó. Una nueva solicitud desde la misma sesión invalida la anterior.
+    *   **Respuestas genéricas:** la respuesta es la misma si la referencia corresponde a un pedido invitado, no existe o pertenece a una cuenta registrada. Un código incorrecto, vencido, agotado o ya utilizado produce el mismo mensaje.
+    *   **Restricción:** exclusivamente pedidos con `user_id = NULL`, condición que se comprueba al enviar el código y de nuevo al verificarlo.
+    *   **Resultado:** tras verificar el código, la sesión actual queda autorizada únicamente para ese pedido y se muestra su confirmación. No se habilita ningún otro pedido, aunque comparta el mismo correo, ni se crea una cuenta.
+    *   **Dependencias operativas:** el envío real requiere un servicio de correo SMTP configurado y un worker de colas activo. Si el mailer configurado no realiza entregas (`log`, `array`), la función se muestra como no disponible y no genera códigos. *(Ver `10-deployment/01-env-variables.md`.)*
 
 ## 3. Requerimientos de Módulos del Administrador (RFA)
 *   **RFA-00 (Login)**: Formulario de autenticación seguro para ingresar al panel de administración.
@@ -38,8 +50,16 @@ Especificar formalmente el listado de requerimientos funcionales requeridos para
     * No se permite eliminar una categoría que tenga subcategorías o productos asociados.
     * Las categorías públicas se ordenan primero por `display_order` y después por `name`.
 *   **RFA-05 (Inventario)**: Registro de stock físico, umbrales mínimos de alarma e historial de movimientos.
-*   **RFA-06 (Pedidos)**: Tabla de pedidos clasificada por estado (Pendiente, Validando, PAGADO, Aprobado, Cancelado).
-*   **RFA-07 (Detalle Pedido)**: Visualizador de la información de la orden y del pago. Para transferencia bancaria y Deuna QR manual, mostrar descarga del comprobante cargado y botones para aprobar o rechazar con motivo obligatorio en caso de rechazo. Si en el futuro se habilita la pasarela Datafast Dataweb, mostrar ID de transacción, logs y resultado verificado sin aprobación manual.
+*   **RFA-06 (Pedidos — EP-009)**: Listado administrativo paginado de todos los pedidos del sistema (`admin.orders.index`), con:
+    *   Búsqueda por número de pedido (`reference`) o cliente (`customer_name`, `customer_email`, `customer_identification`).
+    *   Filtros combinables por estado (`pending_payment`, `validating`, `paid`, `approved`, `preparing`, `shipped`, `delivered`, `canceled`), método de entrega (`delivery_method`: `store_pickup`, `home_delivery`) y rango de fechas (`created_at`), preservando parámetros en paginación.
+    *   Eager loading para evitar consultas N+1 y estados vacíos claros (inicial y filtrado).
+*   **RFA-07 (Detalle y Operación de Pedido — EP-009)**: Vista detallada operativa del pedido (`admin.orders.show`) que muestra datos del cliente, entrega/facturación, ítems snapshot, totales/impuestos, resumen de pagos y comprobante (si existe), e historial completo de cambios de estado (`order_status_histories`) con usuario responsable y fecha.
+    *   **Separación con EP-005:** la aprobación y rechazo de comprobantes manuales (`validating → approved` y `validating → pending_payment`) y la descarga privada del archivo permanecen exclusivamente en `Admin\PaymentReviewController` y `Admin\PaymentReceiptController`. Desde `admin.orders.show` se enlaza a `admin.payments.show` sin duplicar formularios ni lógica de pago *(ver nota de parámetro en `02-controllers.md`: en el código actual de EP-005 `admin.payments.show` recibe `$order->id`)*.
+    *   **Transiciones operativas permitidas:** `approved → preparing`, `paid → preparing`, `preparing → shipped`, `shipped → delivered`. EP-009 **no** aprueba pagos, **no** gestiona `validating` y **no** asigna `approved` ni `paid` como estados destino.
+    *   **Historial compartido:** toda modificación de `orders.status` (creación inicial `NULL → pending_payment`, subida de comprobante `pending_payment → validating`, aprobación/rechazo manual de EP-005, confirmación de pasarela `pending_payment → paid`, transiciones operativas de EP-009 y cancelación) debe registrarse en `order_status_histories`.
+    *   **Cancelación operativa y concurrencia:** permitida **únicamente** cuando el pedido está en `pending_payment`, coordinada con `PaymentService` mediante transacciones y bloqueos `lockForUpdate()` sobre el mismo pedido, liberando las reservas de inventario mediante los servicios existentes (`ReleaseReservedStock` / `InventoryService::release()`). Una notificación tardía de pago no debe reactivar un pedido `canceled` ni cambiarlo a `paid`; la anomalía debe registrarse para revisión sin incorporar reembolsos.
+    *   **Exclusión explícita:** devoluciones y reembolsos quedan fuera del alcance de EP-009.
 *   **RFA-08 (Clientes)**: Visualizar base de datos de compradores registrados e invitados.
 *   **RFA-09 (Promociones)**: *(Funcionalidad futura / pendiente)* Registro de cupones de descuento válidos para compras en checkout. Actualmente no existe una tabla `promotions` en las migraciones.
 *   **RFA-10 (Reportes)**: Exportación simple a Excel y gráficos básicos de ventas por categorías.

@@ -5,6 +5,7 @@ use App\Http\Controllers\Admin\InventoryAlertController;
 use App\Http\Controllers\Admin\InventoryController;
 use App\Http\Controllers\Admin\InventoryMinimumStockController;
 use App\Http\Controllers\Admin\InventoryMovementController;
+use App\Http\Controllers\Admin\OrderController;
 use App\Http\Controllers\Admin\PaymentReceiptController;
 use App\Http\Controllers\Admin\PaymentReviewController;
 use App\Http\Controllers\Admin\ProductController;
@@ -15,6 +16,7 @@ use App\Http\Controllers\CartController;
 use App\Http\Controllers\CheckoutController;
 use App\Http\Controllers\DatafastPaymentController;
 use App\Http\Controllers\OrderConfirmationController;
+use App\Http\Controllers\OrderRecoveryController;
 use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\PaymentWebhookController;
 use App\Http\Controllers\PublicCategoryController;
@@ -47,19 +49,33 @@ Route::get('/checkout', [CheckoutController::class, 'create'])->name('checkout.c
 Route::post('/checkout/review', [CheckoutController::class, 'review'])->name('checkout.review');
 Route::post('/checkout', [CheckoutController::class, 'store'])->name('checkout.store');
 
+Route::controller(OrderRecoveryController::class)->prefix('recuperar-pedido')->name('orders.recovery.')->group(function () {
+    Route::get('/', 'create')->name('create');
+    Route::post('/', 'store')->name('store');
+    Route::get('/codigo', 'code')->name('code');
+    Route::post('/codigo', 'verify')->name('verify');
+});
+
 Route::get('/pedido/{orderReference}/confirmacion', [OrderConfirmationController::class, 'show'])
+    ->middleware('order.owner')
     ->name('orders.confirmation');
 
 // EP-005: Payment routes
 Route::get('/pedido/{orderReference}/pago', [PaymentController::class, 'show'])
+    ->middleware('order.owner')
     ->name('orders.payment.show');
 Route::post('/pedido/{orderReference}/pago/procesar', [PaymentController::class, 'process'])
+    ->middleware('order.owner')
     ->name('orders.payment.process');
 Route::post('/pedido/{orderReference}/pago/comprobante', [PaymentController::class, 'uploadReceipt'])
+    ->middleware('order.owner')
     ->name('orders.payment.upload');
 Route::get('/pedido/{orderReference}/pago/datafast/{paymentReference}', [DatafastPaymentController::class, 'widget'])
     ->where('paymentReference', '[A-Za-z0-9-]{10,80}')
+    ->middleware('order.owner')
     ->name('orders.payment.datafast.widget');
+// Gateway returns also arrive from external servers, without the customer session: they are
+// always processed, but the controllers only show the order to its owner.
 Route::get('/pedido/{orderReference}/pago/datafast/{paymentReference}/resultado', [DatafastPaymentController::class, 'result'])
     ->where('paymentReference', '[A-Za-z0-9-]{10,80}')
     ->name('orders.payment.datafast.result');
@@ -109,6 +125,19 @@ Route::middleware(['auth', 'active', 'admin'])
         Route::patch('categories/{category}/status', [CategoryController::class, 'updateStatus'])
             ->name('categories.status');
         Route::resource('categories', CategoryController::class);
+
+        // EP-009: Order management
+        Route::get('orders', [OrderController::class, 'index'])
+            ->name('orders.index');
+        Route::get('orders/{id}', [OrderController::class, 'show'])
+            ->whereNumber('id')
+            ->name('orders.show');
+        Route::patch('orders/{id}/status', [OrderController::class, 'updateStatus'])
+            ->whereNumber('id')
+            ->name('orders.status.update');
+        Route::post('orders/{id}/cancel', [OrderController::class, 'cancel'])
+            ->whereNumber('id')
+            ->name('orders.cancel');
 
         // EP-005: Payment review
         Route::get('payments', [PaymentReviewController::class, 'index'])

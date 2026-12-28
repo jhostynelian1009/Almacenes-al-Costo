@@ -34,6 +34,10 @@ Especificar los elementos UI, formularios, inputs y comportamientos esperados en
 *   **Caso C: Pago Pendiente**
     *   *Información*: Mensaje indicando que la transacción está en revisión por la pasarela de pagos. Muestra instrucciones para no duplicar el pago y esperar confirmación por correo.
 
+### Cliente: 06a. Recuperación de Pedido Invitado (RFC-11)
+*   **Pantalla "Recuperar un pedido"**: Campo de referencia con texto de ayuda y botón "Enviar código". Si el correo no está configurado para entregas reales, el formulario se sustituye por un aviso de no disponibilidad.
+*   **Pantalla "Ingresa tu código"**: Mensaje condicional que no confirma la existencia del pedido ni muestra el correo, campo numérico para el código de 8 dígitos, indicación de vigencia e intentos, botón "Recuperar pedido" y enlace "Solicitar otro código". El código introducido no se vuelve a mostrar tras un error.
+
 ### Administrador: 07. Detalle de Pedido (Gestión)
 *   **Secciones**:
     1. Datos del Cliente, Dirección de Envío y Método de Pago seleccionado.

@@ -31,6 +31,21 @@ class PaymentFactory
         };
     }
 
+    /**
+     * Resolve the adapter that handles provider notifications. The manual Deuna QR flow
+     * never receives them, so it is not affected by the API integration being disabled.
+     *
+     * @throws PaymentOperationException when the gateway is unsupported or disabled
+     */
+    public function makeForWebhook(string $gateway): PaymentGatewayInterface
+    {
+        if ($gateway === 'deuna' && ! (bool) config('payment.deuna.enabled', false)) {
+            throw PaymentOperationException::webhooksDisabled();
+        }
+
+        return $this->make($gateway);
+    }
+
     private function buildDeunaGateway(): DeunaGateway
     {
         /** @var array<string, mixed> $config */

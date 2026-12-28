@@ -12,8 +12,10 @@ use App\Exceptions\PaymentOperationException;
 use App\Models\Order;
 use App\Models\Payment;
 use App\Models\PaymentTransaction;
+use App\Models\User;
 use App\Models\WebhookLog;
 use App\Payments\DatafastGateway;
+use App\Services\OrderStatusHistoryRecorder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -21,9 +23,14 @@ use Illuminate\Support\Str;
 
 class PaymentService
 {
+    private readonly OrderStatusHistoryRecorder $statusHistoryRecorder;
+
     public function __construct(
         private readonly PaymentFactory $factory,
-    ) {}
+        ?OrderStatusHistoryRecorder $statusHistoryRecorder = null,
+    ) {
+        $this->statusHistoryRecorder = $statusHistoryRecorder ?? app(OrderStatusHistoryRecorder::class);
+    }
 
     /**
      * Initialize a payment for an order.
@@ -55,6 +62,8 @@ class PaymentService
         $adapter = $this->factory->make($gateway);
 
         return DB::transaction(function () use ($order, $gateway, $paymentMethod, $options, $adapter): PaymentResponse {
+            $order = $this->lockPayableOrder($order);
+
             // Idempotency: reuse an existing pending payment for this order+method
             $payment = Payment::query()
                 ->where('order_id', $order->id)
@@ -238,6 +247,8 @@ class PaymentService
         }
 
         $payment = DB::transaction(function () use ($order): Payment {
+            $order = $this->lockPayableOrder($order);
+
             $payment = Payment::query()
                 ->where('order_id', $order->id)
                 ->where('gateway', Payment::GATEWAY_DATAFAST)
@@ -308,9 +319,14 @@ class PaymentService
             'has_redirect' => false,
         ]);
 
-        if (isset($response->payload['result_code']) && is_string($response->payload['result_code'])) {
-            $payment->update(['gateway_response_code' => $response->payload['result_code']]);
-        }
+        // The provider call runs without locks: the order may have left pending_payment meanwhile.
+        DB::transaction(function () use ($order, $payment, $response): void {
+            $this->lockPayableOrder($order);
+
+            if (isset($response->payload['result_code']) && is_string($response->payload['result_code'])) {
+                $payment->update(['gateway_response_code' => $response->payload['result_code']]);
+            }
+        });
 
         Log::info('Datafast payment initialized', [
             'gateway' => 'datafast',
@@ -330,7 +346,7 @@ class PaymentService
      */
     public function handleWebhook(Request $request, string $gateway): PaymentResponse
     {
-        $adapter = $this->factory->make($gateway);
+        $adapter = $this->factory->makeForWebhook($gateway);
 
         // 1. Read raw body BEFORE any parsing
         $rawBody = $request->getContent();
@@ -442,14 +458,14 @@ class PaymentService
     private function applyDatafastResult(Payment $payment, PaymentResponse $response): void
     {
         DB::transaction(function () use ($payment, $response): void {
-            $payment->refresh();
+            [, $lockedPayment] = $this->lockOrderAndPayment($payment);
 
-            if ($payment->isTerminal()) {
+            if ($lockedPayment->isTerminal()) {
                 return;
             }
 
             if (isset($response->payload['result_code']) && is_string($response->payload['result_code'])) {
-                $payment->update(['gateway_response_code' => $response->payload['result_code']]);
+                $lockedPayment->update(['gateway_response_code' => $response->payload['result_code']]);
             }
         });
 
@@ -458,29 +474,129 @@ class PaymentService
 
     /**
      * Apply provider result to payment and order states transactionally.
+     *
+     * Only orders in pending_payment can be changed by a gateway result. Repeated
+     * notifications are ignored and incompatible ones are recorded as anomalies.
      */
     private function applyGatewayResult(Payment $payment, PaymentResponse $response): void
     {
+        if (! in_array($response->status, ['completed', 'failed', 'expired'], true)) {
+            return;
+        }
+
         DB::transaction(function () use ($payment, $response): void {
-            $payment->refresh();
-            $order = $payment->order;
+            [$order, $lockedPayment] = $this->lockOrderAndPayment($payment);
+
+            $isSettled = in_array($lockedPayment->status, [Payment::STATUS_COMPLETED, Payment::STATUS_REFUNDED], true);
+
+            if (! $order->isPendingPayment() || $isSettled) {
+                $isRepeatedResult = $order->status === Order::STATUS_CANCELED
+                    ? $response->status !== 'completed'
+                    : $lockedPayment->isCompleted() && $response->status === 'completed';
+
+                if (! $isRepeatedResult) {
+                    $this->recordGatewayAnomaly($order, $lockedPayment, $response);
+                }
+
+                return;
+            }
+
+            $fromStatus = $order->status;
 
             if ($response->status === 'completed') {
-                if ($this->transitionPayment($payment, Payment::STATUS_COMPLETED, $response->transactionId)) {
-                    if ($order !== null && ! $order->isPaid()) {
-                        $order->update(['status' => Order::STATUS_PAID]);
-                        event(new PaymentCompleted($order, $payment));
-                    }
-                }
-            } elseif (in_array($response->status, ['failed', 'expired'], true)) {
-                if ($this->transitionPayment($payment, Payment::STATUS_FAILED)) {
-                    if ($order !== null && $order->status !== Order::STATUS_CANCELED) {
-                        $order->update(['status' => Order::STATUS_CANCELED]);
-                        event(new PaymentFailed($order, $payment));
-                    }
-                }
+                $this->transitionPayment($lockedPayment, Payment::STATUS_COMPLETED, $response->transactionId);
+                $order->update(['status' => Order::STATUS_PAID]);
+                $this->statusHistoryRecorder->record($order, $fromStatus, Order::STATUS_PAID, null);
+                event(new PaymentCompleted($order, $lockedPayment));
+
+                return;
             }
+
+            $this->transitionPayment($lockedPayment, Payment::STATUS_FAILED);
+            $order->update(['status' => Order::STATUS_CANCELED]);
+            $this->statusHistoryRecorder->record($order, $fromStatus, Order::STATUS_CANCELED, null);
+            event(new PaymentFailed($order, $lockedPayment));
         });
+
+        $payment->refresh();
+    }
+
+    /**
+     * Lock the order and verify its current status still accepts payments.
+     * Must be called inside a transaction, before touching any payment row.
+     *
+     * @throws PaymentOperationException
+     */
+    private function lockPayableOrder(Order $order): Order
+    {
+        $lockedOrder = Order::query()
+            ->whereKey($order->getKey())
+            ->lockForUpdate()
+            ->firstOrFail();
+
+        if (! $lockedOrder->isPayable()) {
+            throw PaymentOperationException::orderNotPayable();
+        }
+
+        return $lockedOrder;
+    }
+
+    /**
+     * Lock always in the same order (order first, then payment) to avoid deadlocks
+     * with cancellations and to decide on current data instead of a stale snapshot.
+     *
+     * @return array{Order, Payment}
+     */
+    private function lockOrderAndPayment(Payment $payment): array
+    {
+        $order = Order::query()
+            ->whereKey($payment->order_id)
+            ->lockForUpdate()
+            ->firstOrFail();
+
+        $lockedPayment = Payment::query()
+            ->whereKey($payment->getKey())
+            ->lockForUpdate()
+            ->firstOrFail();
+
+        return [$order, $lockedPayment];
+    }
+
+    /**
+     * Record once, for administrative review, a gateway result that cannot be applied.
+     */
+    private function recordGatewayAnomaly(Order $order, Payment $payment, PaymentResponse $response): void
+    {
+        $anomaly = [
+            'gateway' => $payment->gateway,
+            'order_reference' => $order->reference,
+            'reason' => $order->status === Order::STATUS_CANCELED
+                ? 'late_completed_notification_on_canceled_order'
+                : 'gateway_result_incompatible_with_order_status',
+            'order_status' => $order->status,
+            'response_status' => $response->status,
+            'transaction_id' => $response->transactionId,
+        ];
+
+        // Loose comparison: MySQL and SQLite may return JSON keys in a different order.
+        $alreadyRecorded = $payment->transactions()
+            ->where('event_type', PaymentTransaction::EVENT_ERROR)
+            ->get()
+            ->contains(fn (PaymentTransaction $transaction): bool => $transaction->payload == $anomaly);
+
+        if ($alreadyRecorded) {
+            return;
+        }
+
+        $this->recordTransaction($payment, PaymentTransaction::EVENT_ERROR, $anomaly);
+
+        Log::warning('Gateway result not applied: incompatible with the current order status', [
+            'order_reference' => $order->reference,
+            'order_status' => $order->status,
+            'payment_id' => $payment->id,
+            'gateway' => $payment->gateway,
+            'response_status' => $response->status,
+        ]);
     }
 
     /**
@@ -510,17 +626,32 @@ class PaymentService
      *
      * @throws PaymentOperationException
      */
-    public function approveManualPayment(Order $order, Payment $payment): void
+    public function approveManualPayment(Order $order, Payment $payment, ?User $actor = null): void
     {
-        if (! $order->isValidating()) {
-            throw PaymentOperationException::invalidStateTransition($order->status, Order::STATUS_APPROVED);
-        }
+        DB::transaction(function () use ($order, $payment, $actor): void {
+            $lockedOrder = Order::query()
+                ->whereKey($order->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        DB::transaction(function () use ($order, $payment): void {
+            if (! $lockedOrder->isValidating()) {
+                throw PaymentOperationException::invalidStateTransition($lockedOrder->status, Order::STATUS_APPROVED);
+            }
+
+            $fromStatus = $lockedOrder->status;
+
             $payment->update(['status' => Payment::STATUS_COMPLETED]);
-            $order->update(['status' => Order::STATUS_APPROVED]);
-            event(new OrderApproved($order, $payment));
+            $lockedOrder->update(['status' => Order::STATUS_APPROVED]);
+            $this->statusHistoryRecorder->record(
+                $lockedOrder,
+                $fromStatus,
+                Order::STATUS_APPROVED,
+                $actor,
+            );
+            event(new OrderApproved($lockedOrder, $payment));
         });
+
+        $order->refresh();
 
         Log::info('Manual payment approved', [
             'order_reference' => $order->reference,
@@ -533,22 +664,39 @@ class PaymentService
      *
      * @throws PaymentOperationException
      */
-    public function rejectManualPayment(Order $order, Payment $payment, string $reason): void
+    public function rejectManualPayment(Order $order, Payment $payment, string $reason, ?User $actor = null): void
     {
-        if (! $order->isValidating()) {
-            throw PaymentOperationException::invalidStateTransition($order->status, Order::STATUS_PENDING_PAYMENT);
-        }
+        DB::transaction(function () use ($order, $payment, $reason, $actor): void {
+            $lockedOrder = Order::query()
+                ->whereKey($order->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        DB::transaction(function () use ($order, $payment, $reason): void {
+            if (! $lockedOrder->isValidating()) {
+                throw PaymentOperationException::invalidStateTransition($lockedOrder->status, Order::STATUS_PENDING_PAYMENT);
+            }
+
+            $fromStatus = $lockedOrder->status;
+
             $payment->update(['status' => Payment::STATUS_FAILED]);
-            $order->update(['status' => Order::STATUS_PENDING_PAYMENT]);
+            $lockedOrder->update(['status' => Order::STATUS_PENDING_PAYMENT]);
 
             // Record the rejection reason on the receipt
-            $receipt = $order->receipt;
+            $receipt = $lockedOrder->receipt;
             if ($receipt !== null) {
                 $receipt->update(['rejection_reason' => $reason]);
             }
+
+            $this->statusHistoryRecorder->record(
+                $lockedOrder,
+                $fromStatus,
+                Order::STATUS_PENDING_PAYMENT,
+                $actor,
+                $reason,
+            );
         });
+
+        $order->refresh();
 
         Log::info('Manual payment rejected', [
             'order_reference' => $order->reference,

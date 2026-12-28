@@ -1,11 +1,13 @@
 @extends('layouts.public')
 
 @section('title', 'Confirmación de pedido | Almacenes al Costo')
-@section('description', 'Tu pedido fue registrado correctamente. Continúa con el proceso de pago.')
+@section('description', 'Consulta el estado y el detalle de tu pedido.')
 
 @section('content')
     @php
         $deliveryLabel = $order->isHomeDelivery() ? 'Entrega a domicilio' : 'Retiro en tienda';
+        $orderStatus = App\Support\PublicOrderStatus::for($order);
+        $canPay = $order->isPendingPayment() && $order->isPayable();
         $shippingLabel = $order->isHomeDelivery() ? 'Costo por confirmar' : '$ '.App\Support\Money::format($order->shipping_cost);
     @endphp
 
@@ -13,9 +15,11 @@
         <div class="container">
             <header class="mb-4">
                 <p class="section-eyebrow mb-2">Compra</p>
-                <h1 class="display-6 fw-bold mb-3" id="order-confirmation-title">Pedido registrado</h1>
+                <h1 class="display-6 fw-bold mb-3" id="order-confirmation-title">
+                    {{ $order->isPayable() ? 'Pedido registrado' : 'Estado de tu pedido' }}
+                </h1>
                 <p class="lead text-body-secondary mb-0">
-                    Tu pedido fue creado correctamente. El pago se gestionará en el siguiente paso del proceso.
+                    {{ $orderStatus->message }}
                 </p>
             </header>
 
@@ -23,8 +27,8 @@
                 <h2 class="h5 mb-3">Referencia del pedido</h2>
                 <p class="mb-2"><strong>{{ $order->reference }}</strong></p>
                 <p class="mb-0">
-                    Estado inicial:
-                    <span class="badge text-bg-warning">Pendiente de pago</span>
+                    Estado:
+                    <span class="badge text-bg-{{ $orderStatus->variant }}">{{ $orderStatus->label }}</span>
                 </p>
             </div>
 
@@ -81,10 +85,18 @@
                         </dl>
 
                         <p class="text-body-secondary mb-4">
-                            Guarda tu referencia de pedido. Te indicaremos cómo completar el pago en una etapa posterior.
+                            Guarda tu referencia de pedido.
+                            @if ($canPay)
+                                Todavía debes completar el pago para que podamos procesar tu pedido.
+                            @endif
                         </p>
 
-                        <a class="btn btn-brand" href="{{ route('catalog.index') }}">Volver al catálogo</a>
+                        <div class="d-flex flex-wrap gap-2">
+                            @if ($canPay)
+                                <a class="btn btn-brand" href="{{ route('orders.payment.show', ['orderReference' => $order->reference]) }}">Completar pago</a>
+                            @endif
+                            <a class="btn {{ $canPay ? 'btn-outline-brand' : 'btn-brand' }}" href="{{ route('catalog.index') }}">Volver al catálogo</a>
+                        </div>
                     </div>
                 </div>
             </div>

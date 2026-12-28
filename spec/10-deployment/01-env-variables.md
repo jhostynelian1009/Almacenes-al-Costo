@@ -49,6 +49,16 @@ Especificar y explicar las variables críticas del archivo `.env` alineadas con 
 *   `DATAFAST_BRANDS="VISA MASTER AMEX DISCOVER"`: Marcas mostradas en el widget.
 *   `DATAFAST_CONNECT_TIMEOUT=5`, `DATAFAST_TIMEOUT=15`: Límites de conexión y espera en segundos.
 
+### Correo y colas (recuperación de pedidos de invitados, RFC-11)
+*   `MAIL_MAILER=log`: Valor de `.env.example`; no entrega correos y mantiene la recuperación como no disponible. Para envíos reales, configurar `smtp`.
+*   `MAIL_HOST=`, `MAIL_PORT=`, `MAIL_USERNAME=`, `MAIL_PASSWORD=`: Datos del proveedor SMTP. No deben inventarse ni versionarse.
+*   `MAIL_SCHEME=`: `smtps` para TLS implícito (habitualmente puerto 465) o `null` para el puerto 587.
+*   `MAIL_FROM_ADDRESS=`, `MAIL_FROM_NAME=`: Remitente autorizado por el proveedor.
+*   `QUEUE_CONNECTION=database`: El código se envía desde la cola `default`. Requiere un worker activo, por ejemplo `php artisan queue:work --queue=critical,default,emails`.
+*   `CACHE_STORE=database`: Guarda las solicitudes y los límites. El almacén debe ser compartido entre la aplicación web y el worker y admitir bloqueos.
+
+> **Limitación:** la aplicación solo comprueba el tipo de mailer. Con credenciales incorrectas o sin worker, el formulario sigue visible pero el correo no llega. Como la vigencia se cuenta desde la solicitud, un retraso de la cola reduce el tiempo útil del código.
+
 ### Parámetros en `config/payment.php` NO consumidos actualmente (valores fijos en código)
 Las siguientes variables existen en `config/payment.php`, pero **no son operativas hoy** porque el código usa valores fijos y modificarlas en `.env` no cambia el comportamiento actual:
 

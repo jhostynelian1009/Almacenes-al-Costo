@@ -2,12 +2,14 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Exceptions\ProductDeletionException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\IndexProductRequest;
 use App\Http\Requests\Admin\StoreProductRequest;
 use App\Http\Requests\Admin\UpdateProductRequest;
 use App\Models\Category;
 use App\Models\Product;
+use App\Services\ProductDeletionService;
 use App\Services\ProductImageService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\UploadedFile;
@@ -142,9 +144,14 @@ class ProductController extends Controller
             ->with('success', 'Producto actualizado correctamente.');
     }
 
-    public function destroy(Product $product): RedirectResponse
+    public function destroy(Product $product, ProductDeletionService $deletionService): RedirectResponse
     {
-        $product->delete();
+        try {
+            $deletionService->delete($product);
+        } catch (ProductDeletionException $exception) {
+            return to_route('admin.products.index')
+                ->with('error', $exception->getMessage());
+        }
 
         return to_route('admin.products.index')
             ->with('success', 'Producto eliminado correctamente.');

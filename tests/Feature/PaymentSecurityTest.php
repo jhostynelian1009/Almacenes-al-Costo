@@ -13,10 +13,12 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Tests\Support\GrantsOrderAccess;
 use Tests\TestCase;
 
 class PaymentSecurityTest extends TestCase
 {
+    use GrantsOrderAccess;
     use RefreshDatabase;
 
     // ────────────────────────────── Internal IDs not exposed ──────────────────────────────
@@ -218,7 +220,7 @@ class PaymentSecurityTest extends TestCase
 
     private function makeOrder(string $status = Order::STATUS_PENDING_PAYMENT): Order
     {
-        return Order::query()->create([
+        return $this->asOrderOwner(Order::query()->create([
             'reference' => (string) Str::ulid(),
             'checkout_idempotency_key' => (string) Str::ulid(),
             'customer_name' => 'Security Test User',
@@ -229,7 +231,7 @@ class PaymentSecurityTest extends TestCase
             'shipping_cost' => '0.00',
             'total' => '25.00',
             'status' => $status,
-        ]);
+        ]));
     }
 
     private function makeAdmin(): User

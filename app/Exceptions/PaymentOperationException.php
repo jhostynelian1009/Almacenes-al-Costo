@@ -36,6 +36,11 @@ class PaymentOperationException extends RuntimeException
         return new self('La firma del webhook no es válida.');
     }
 
+    public static function webhooksDisabled(): self
+    {
+        return new self('La pasarela no recibe notificaciones en este momento.');
+    }
+
     public static function invalidStateTransition(string $from, string $to): self
     {
         return new self("Transición de estado inválida: {$from} → {$to}");

@@ -163,14 +163,9 @@ class OrderCheckoutIntegrationTest extends TestCase
         $this->assertSame(2, $product->inventory()->first()->fresh()->reserved_stock);
     }
 
-    public function test_no_payment_or_admin_order_routes_are_registered(): void
+    public function test_legacy_checkout_route_is_not_registered(): void
     {
-        foreach ([
-            'admin.orders.index',
-            'checkout.index',
-        ] as $routeName) {
-            $this->assertFalse(Route::has($routeName), "Unexpected route {$routeName}");
-        }
+        $this->assertFalse(Route::has('checkout.index'), 'Unexpected route checkout.index');
     }
 
     /**

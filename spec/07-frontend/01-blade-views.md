@@ -21,6 +21,9 @@ Especificar la jerarquía de las vistas en `resources/views` y definir el conten
 *   `client/payment/failed.blade.php`: Mensaje de error/rechazo en pasarela con botón para volver al checkout manteniendo el carrito.
 *   `client/payment/pending.blade.php`: Mensaje indicando que el pago está en verificación asíncrona de pasarela, instrucciones de no duplicar e información de contacto.
 *   `client/confirmation.blade.php`: Mensaje de agradecimiento para pedidos manuales (estado "Validando") con opción de Crear Cuenta.
+*   `public/orders/recovery/create.blade.php`: Formulario de referencia para recuperar un pedido invitado, o aviso de no disponibilidad (RFC-11).
+*   `public/orders/recovery/code.blade.php`: Formulario del código de verificación.
+*   `mail/order-recovery-code.blade.php`: Correo con el código, su vigencia y la advertencia de no compartirlo.
 
 ## 3. Referencias y Dependencias
 *   [07-frontend/README.md](file:///c:/xampp/htdocs/Almacenes-al-Costo/spec/07-frontend/README.md)

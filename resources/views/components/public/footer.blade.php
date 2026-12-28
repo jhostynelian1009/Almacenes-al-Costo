@@ -13,6 +13,7 @@
                     <li><a href="{{ route('categories.index') }}">Categorías</a></li>
                     <li><a href="{{ route('promotions.index') }}">Promociones</a></li>
                     <li><a href="{{ route('information') }}">Información</a></li>
+                    <li><a href="{{ route('orders.recovery.create') }}">Recuperar un pedido</a></li>
                 </ul>
             </nav>
             <section class="col-sm-6 col-lg-4">

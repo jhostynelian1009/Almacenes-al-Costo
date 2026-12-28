@@ -4,7 +4,7 @@
         ['label' => 'Categorías', 'route' => 'admin.categories.index', 'active' => 'admin.categories.*'],
         ['label' => 'Inventario', 'route' => 'admin.inventory.index', 'active' => 'admin.inventory.*'],
         ['label' => 'Pedidos', 'route' => 'admin.orders.index', 'active' => 'admin.orders.*'],
-        ['label' => 'Clientes'],
+        ['label' => 'Clientes', 'route' => 'admin.customers.index', 'active' => 'admin.customers.*'],
         ['label' => 'Comprobantes'],
         ['label' => 'Promociones'],
         ['label' => 'Reportes'],

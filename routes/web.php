@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Admin\CategoryController;
+use App\Http\Controllers\Admin\CustomerController;
 use App\Http\Controllers\Admin\InventoryAlertController;
 use App\Http\Controllers\Admin\InventoryController;
 use App\Http\Controllers\Admin\InventoryMinimumStockController;
@@ -138,6 +139,10 @@ Route::middleware(['auth', 'active', 'admin'])
         Route::post('orders/{id}/cancel', [OrderController::class, 'cancel'])
             ->whereNumber('id')
             ->name('orders.cancel');
+
+        // EP-010: Customers (read-only)
+        Route::get('customers', [CustomerController::class, 'index'])
+            ->name('customers.index');
 
         // EP-005: Payment review
         Route::get('payments', [PaymentReviewController::class, 'index'])

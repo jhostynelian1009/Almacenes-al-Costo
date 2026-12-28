@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -93,6 +94,15 @@ class Order extends Model
     public function statusHistories(): HasMany
     {
         return $this->hasMany(OrderStatusHistory::class);
+    }
+
+    /**
+     * Keep only the latest order of each buyer. Buyers have no table of their own: they are
+     * identified by the email address of their orders, whatever its letter case.
+     */
+    public function scopeLatestPerCustomer(Builder $query): void
+    {
+        $query->whereIn('id', self::query()->selectRaw('MAX(id)')->groupByRaw('LOWER(customer_email)'));
     }
 
     public function isPendingPayment(): bool

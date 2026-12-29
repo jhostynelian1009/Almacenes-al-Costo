@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use DateTimeInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -25,6 +26,15 @@ class Order extends Model
     public const STATUS_DELIVERED = 'delivered';
 
     public const STATUS_CANCELED = 'canceled';
+
+    /** Statuses of an order whose payment is confirmed. */
+    public const SOLD_STATUSES = [
+        self::STATUS_PAID,
+        self::STATUS_APPROVED,
+        self::STATUS_PREPARING,
+        self::STATUS_SHIPPED,
+        self::STATUS_DELIVERED,
+    ];
 
     public const DELIVERY_STORE_PICKUP = 'store_pickup';
 
@@ -112,6 +122,20 @@ class Order extends Model
     public function scopeLatestPerCustomer(Builder $query): void
     {
         $query->whereIn('id', self::query()->selectRaw('MAX(id)')->groupByRaw('LOWER(customer_email)'));
+    }
+
+    /**
+     * Keep only the sales confirmed from $from up to, but not including, $until. The date of
+     * a sale is when its payment was confirmed (paid or approved), not when it was ordered.
+     */
+    public function scopeSoldBetween(Builder $query, DateTimeInterface $from, DateTimeInterface $until): void
+    {
+        $query
+            ->whereIn('status', self::SOLD_STATUSES)
+            ->whereHas('statusHistories', fn (Builder $history): Builder => $history
+                ->whereIn('to_status', [self::STATUS_PAID, self::STATUS_APPROVED])
+                ->where('created_at', '>=', $from)
+                ->where('created_at', '<', $until));
     }
 
     public function isPendingPayment(): bool

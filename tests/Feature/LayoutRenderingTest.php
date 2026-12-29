@@ -24,6 +24,7 @@ class LayoutRenderingTest extends TestCase
         $this->actingAs($user)
             ->get(route('admin.dashboard'))
             ->assertOk()
-            ->assertSee('Los valores mostrados son únicamente demostrativos');
+            ->assertSee('Bienvenido al espacio administrativo de Almacenes al Costo.')
+            ->assertDontSee('demostrativos');
     }
 }
